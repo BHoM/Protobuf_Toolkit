@@ -16,6 +16,8 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.CSharp" Version="4.7.0" />
+    <!-- gRPC server for netstandard2.0. Grpc.Core is in maintenance mode, but it is the only gRPC server that runs in both .NET Framework and .NET hosts. -->
+    <PackageReference Include="Grpc.Core" Version="2.46.6" GeneratePathProperty="true" />
   </ItemGroup>
 
   <ItemGroup>
@@ -49,10 +51,27 @@
       <Private>false</Private>
       <SpecificVersion>false</SpecificVersion>
     </Reference>
+    <Reference Include="Quantities_oM">
+      <HintPath>$(ProgramData)\BHoM\Assemblies\Quantities_oM.dll</HintPath>
+      <Private>false</Private>
+      <SpecificVersion>false</SpecificVersion>
+    </Reference>
+    <Reference Include="Reflection_Engine">
+      <HintPath>$(ProgramData)\BHoM\Assemblies\Reflection_Engine.dll</HintPath>
+      <Private>false</Private>
+      <SpecificVersion>false</SpecificVersion>
+    </Reference>
   </ItemGroup>
 
   <Target Name="PostBuild" AfterTargets="PostBuildEvent">
     <Exec Command="xcopy &quot;$(TargetDir)$(TargetFileName)&quot;  &quot;$(ProgramData)\BHoM\Assemblies&quot; /Y" />
+    <!-- The gRPC server: its assemblies, and its native library next to them, where Grpc.Core looks for it. -->
+    <Exec Command="xcopy &quot;$(TargetDir)Grpc.Core.dll&quot;  &quot;$(ProgramData)\BHoM\Assemblies&quot; /Y" />
+    <Exec Command="xcopy &quot;$(TargetDir)Grpc.Core.Api.dll&quot;  &quot;$(ProgramData)\BHoM\Assemblies&quot; /Y" />
+    <Exec Command="xcopy &quot;$(PkgGrpc_Core)\runtimes\win-x64\native\grpc_csharp_ext.x64.dll&quot;  &quot;$(ProgramData)\BHoM\Assemblies&quot; /Y" />
+    <!-- The schema of the method server messages (bhom.protobuf), next to the BHoM schema, so the server and clients using the toolkit can read and write them. -->
+    <Exec Command="if not exist &quot;$(ProgramData)\BHoM\Resources\Protobuf&quot; mkdir &quot;$(ProgramData)\BHoM\Resources\Protobuf&quot;" />
+    <Exec Command="copy /Y &quot;$(ProjectDir)..\Protos\bhom.protoset&quot;  &quot;$(ProgramData)\BHoM\Resources\Protobuf\protobuf_toolkit.protoset&quot;" />
   </Target>
 
 </Project>

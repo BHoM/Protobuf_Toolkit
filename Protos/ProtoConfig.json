@@ -1,0 +1,18 @@
+{
+  "_t": "BH.oM.Adapters.Protobuf.ProtoConfig",
+  "OrganisationsToInclude": [
+    "BHoM"
+  ],
+  "RepositoriesToInclude": [
+    "BHoM/Protobuf_Toolkit"
+  ],
+  "RootPackage": "bhom",
+  "FileGroups": [],
+  "SkippedUnionTypes": [],
+  "OpenUnionTypes": [
+    "BH.oM.Base.IFragment"
+  ],
+  "ClosedUnionTypes": [],
+  "ConsumerSideUnions": true,
+  "_bhomVersion": "10.0"
+}
