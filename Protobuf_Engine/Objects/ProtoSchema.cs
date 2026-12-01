@@ -350,6 +350,14 @@ namespace BH.Engine.Adapters.Protobuf.Objects
 
         /***************************************************/
 
+        // Whether the field is a proto3 'optional' one, i.e. in a synthetic oneof, so that it has explicit presence.
+        public static bool IsOptional(FieldDescriptor field)
+        {
+            return field.ContainingOneof != null && field.ContainingOneof.IsSynthetic;
+        }
+
+        /***************************************************/
+
         public MessageDescriptor MessageOf(Type type)
         {
             return type != null && MessagesByType.TryGetValue(type.FullName, out MessageDescriptor message) ? message : null;

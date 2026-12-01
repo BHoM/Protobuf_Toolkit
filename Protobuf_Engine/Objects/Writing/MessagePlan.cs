@@ -61,7 +61,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
                 if (!properties.TryGetValue(kvp.Key, out PropertyInfo property))
                     continue;
 
-                ICodec codec = WritePlans.CreateCodec(property.PropertyType, kvp.Value, false, m_Schema);
+                ICodec codec = WritePlans.CreateCodec(property.PropertyType, kvp.Value, ProtoSchema.IsOptional(kvp.Value), m_Schema); // proto3 optional: an explicitly set value is always written.
                 Type writerType = typeof(FieldWriter<,>).MakeGenericType(typeof(T), property.PropertyType);
                 fields.Add((IFieldWriter<T>)Activator.CreateInstance(writerType, WritePlans.Getter(typeof(T), property), codec));
             }

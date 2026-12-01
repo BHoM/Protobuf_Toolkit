@@ -795,7 +795,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
                 return "optional " + ElementType(nullable, ref note);
 
             if (type == typeof(string))
-                return "string";
+                return "optional string"; // Explicit presence, so a null string is not read back as empty.
 
             if (type.FullName == ProtoTypes.FragmentSetName)
             {

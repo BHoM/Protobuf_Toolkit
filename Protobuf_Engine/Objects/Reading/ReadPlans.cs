@@ -238,7 +238,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
             }
 
             object reader = CreateValueReader(propertyType, field, schema);
-            return New(typeof(SingleFieldReader<,>).MakeGenericType(owner, propertyType), index, reader, setter, DefaultValue(propertyType));
+            return New(typeof(SingleFieldReader<,>).MakeGenericType(owner, propertyType), index, reader, setter, ProtoSchema.IsOptional(field) && propertyType == typeof(string) ? () => null : DefaultValue(propertyType)); // An absent optional string is null, not "".
         }
 
         /***************************************************/
