@@ -160,7 +160,7 @@ namespace BH.Adapter.Protobuf
                 Name = method.Name,
                 DeclaringType = TypeName(method.DeclaringType),
                 Assembly = method.DeclaringType.Assembly.GetName().Name,
-                Description = method.Description().Trim(),
+                Description = NullIfEmpty(method.Description()),
                 IsExtensionMethod = method.IsDefined(typeof(ExtensionAttribute), false),
                 Inputs = method.GetParameters().Select(Input).ToList(),
                 Outputs = Outputs(method)
@@ -180,9 +180,9 @@ namespace BH.Adapter.Protobuf
             {
                 Name = parameter.Name,
                 Type = TypeName(parameter.ParameterType),
-                Description = parameter.Description(false).Trim(),
+                Description = NullIfEmpty(parameter.Description(false)),
                 IsOptional = parameter.HasDefaultValue || parameter.IsOptional,
-                DefaultValue = parameter.HasDefaultValue ? Text(parameter.DefaultValue) : "",
+                DefaultValue = parameter.HasDefaultValue ? Text(parameter.DefaultValue) : null,
                 ProtoTypes = value.ProtoTypes,
                 IsList = value.IsList,
                 AllowedValues = value.AllowedValues,
@@ -224,7 +224,7 @@ namespace BH.Adapter.Protobuf
             {
                 Name = name,
                 Type = TypeName(type),
-                Description = description?.Trim() ?? "",
+                Description = NullIfEmpty(description),
                 ProtoTypes = value.ProtoTypes,
                 IsList = value.IsList,
                 AllowedValues = value.AllowedValues,
@@ -235,6 +235,7 @@ namespace BH.Adapter.Protobuf
         /***************************************************/
 
         // A shorter definition for searches: names, types and whether inputs are optional, and the first sentence of the description.
+        // The other strings are set to null, so they are left out rather than sent as empty text.
         private static MethodDefinition Compact(MethodDefinition definition)
         {
             return new MethodDefinition
@@ -242,11 +243,11 @@ namespace BH.Adapter.Protobuf
                 Name = definition.Name,
                 DeclaringType = definition.DeclaringType,
                 Assembly = definition.Assembly,
-                Description = FirstSentence(definition.Description),
+                Description = NullIfEmpty(FirstSentence(definition.Description)),
                 IsExtensionMethod = definition.IsExtensionMethod,
                 IsCallable = definition.IsCallable,
-                Inputs = definition.Inputs.Select(i => new MethodInput { Name = i.Name, Type = i.Type, IsOptional = i.IsOptional }).ToList(),
-                Outputs = definition.Outputs.Select(o => new MethodOutput { Name = o.Name, Type = o.Type }).ToList()
+                Inputs = definition.Inputs.Select(i => new MethodInput { Name = i.Name, Type = i.Type, IsOptional = i.IsOptional, Description = null, DefaultValue = null, Quantity = null }).ToList(),
+                Outputs = definition.Outputs.Select(o => new MethodOutput { Name = o.Name, Type = o.Type, Description = null, Quantity = null }).ToList()
             };
         }
 
@@ -351,7 +352,7 @@ namespace BH.Adapter.Protobuf
 
         private static string Quantity(ClassificationAttribute classification)
         {
-            return classification is QuantityAttribute quantity ? $"{quantity.GetType().Name} [{quantity.SIUnit}]" : "";
+            return classification is QuantityAttribute quantity ? $"{quantity.GetType().Name} [{quantity.SIUnit}]" : null;
         }
 
         /***************************************************/
@@ -367,6 +368,14 @@ namespace BH.Adapter.Protobuf
                 case IFormattable formattable: return formattable.ToString(null, CultureInfo.InvariantCulture);
                 default: return value.ToString();
             }
+        }
+
+        /***************************************************/
+
+        // Strings are optional fields: null leaves them out, so clients see them as absent rather than as empty text.
+        private static string NullIfEmpty(string text)
+        {
+            return string.IsNullOrWhiteSpace(text) ? null : text.Trim();
         }
 
         /***************************************************/

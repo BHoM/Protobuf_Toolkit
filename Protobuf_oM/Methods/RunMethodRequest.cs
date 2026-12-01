@@ -38,7 +38,7 @@ namespace BH.oM.Adapters.Protobuf.Methods
         [Description("Name of the method to run, for example Length.")]
         public virtual string Name { get; set; } = "";
 
-        [Description("Full name of the class defining the method, as in MethodDefinition.DeclaringType. Leave empty to run an extension method on the first input.")]
+        [Description("Full name of the class defining the method, as in MethodDefinition.DeclaringType. Leave out, or leave empty, to run an extension method on the first input.")]
         public virtual string DeclaringType { get; set; } = "";
 
         [Description("Types of the inputs, as in MethodInput.Type, to pick one overload. Leave empty to pick the first overload the inputs fit.")]

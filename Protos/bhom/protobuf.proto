@@ -11,13 +11,13 @@ import "google/protobuf/any.proto";
 message MethodDefinition {
   option (.bhom.message_info).csharp_type = "BH.oM.Adapters.Protobuf.Methods.MethodDefinition";
   // Name of the method, for example Length.
-  string name = 2 [(.bhom.field_info).property = "Name"];
+  optional string name = 2 [(.bhom.field_info).property = "Name"];
   // Full name of the class defining the method, for example BH.Engine.Geometry.Query.
-  string declaring_type = 10 [(.bhom.field_info).property = "DeclaringType"];
+  optional string declaring_type = 10 [(.bhom.field_info).property = "DeclaringType"];
   // Name of the assembly defining the method, for example Geometry_Engine.
-  string assembly = 11 [(.bhom.field_info).property = "Assembly"];
-  // Description of the method, from its Description attribute.
-  string description = 12 [(.bhom.field_info).property = "Description"];
+  optional string assembly = 11 [(.bhom.field_info).property = "Assembly"];
+  // Description of the method, from its Description attribute. Null if it has none.
+  optional string description = 12 [(.bhom.field_info).property = "Description"];
   // True if the method is an extension method, so it can also be run by name on its first input.
   bool is_extension_method = 13 [(.bhom.field_info).property = "IsExtensionMethod"];
   // True if every required input can be sent, i.e. has protobuf types. A method with a required input that has none can only be run with null for it.
@@ -32,15 +32,15 @@ message MethodDefinition {
 message MethodInput {
   option (.bhom.message_info).csharp_type = "BH.oM.Adapters.Protobuf.Methods.MethodInput";
   // Name of the input.
-  string name = 2 [(.bhom.field_info).property = "Name"];
+  optional string name = 2 [(.bhom.field_info).property = "Name"];
   // Full name of the C# type of the input, with generic arguments in angle brackets, for example System.Collections.Generic.List<BH.oM.Geometry.Point>.
-  string type = 10 [(.bhom.field_info).property = "Type"];
-  // Description of the input, from its Input attribute.
-  string description = 11 [(.bhom.field_info).property = "Description"];
+  optional string type = 10 [(.bhom.field_info).property = "Type"];
+  // Description of the input, from its Input attribute. Null if it has none.
+  optional string description = 11 [(.bhom.field_info).property = "Description"];
   // True if the input has a default value, so it can be left out of a call.
   bool is_optional = 12 [(.bhom.field_info).property = "IsOptional"];
-  // The default value as text, for example 1E-06 or null, used when an optional input is left out. Empty for a required input.
-  string default_value = 13 [(.bhom.field_info).property = "DefaultValue"];
+  // The default value as text, for example 1E-06, or the text null for a default of null. It is used when an optional input is left out. Null (absent) for a required input.
+  optional string default_value = 13 [(.bhom.field_info).property = "DefaultValue"];
   // Full names of the protobuf messages to pack into the google.protobuf.Any of each item of the MethodValue, for example bhom.geometry.Line or google.protobuf.DoubleValue.
   // One name for a concrete type, one per implementation for an interface or base class, and google.protobuf.Any when any BHoM message or wrapper is accepted.
   // Empty if the type has no protobuf definition, so only null can be given.
@@ -49,19 +49,19 @@ message MethodInput {
   bool is_list = 15 [(.bhom.field_info).property = "IsList"];
   // For an enum, the names of its values. They are given as google.protobuf.StringValue.
   repeated string allowed_values = 16 [(.bhom.field_info).property = "AllowedValues"];
-  // For a physical quantity, its name and SI unit, for example Length [m]. Values are always in SI units.
-  string quantity = 17 [(.bhom.field_info).property = "Quantity"];
+  // For a physical quantity, its name and SI unit, for example Length [m]. Values are always in SI units. Null if the value is not a quantity.
+  optional string quantity = 17 [(.bhom.field_info).property = "Quantity"];
 }
 
 // An output of a BHoM method: its return value, or one item of a returned Output<...>.
 message MethodOutput {
   option (.bhom.message_info).csharp_type = "BH.oM.Adapters.Protobuf.Methods.MethodOutput";
   // Name of the output, from its Output or MultiOutput attribute.
-  string name = 2 [(.bhom.field_info).property = "Name"];
+  optional string name = 2 [(.bhom.field_info).property = "Name"];
   // Full name of the C# type of the output, with generic arguments in angle brackets.
-  string type = 10 [(.bhom.field_info).property = "Type"];
-  // Description of the output, from its Output or MultiOutput attribute.
-  string description = 11 [(.bhom.field_info).property = "Description"];
+  optional string type = 10 [(.bhom.field_info).property = "Type"];
+  // Description of the output, from its Output or MultiOutput attribute. Null if it has none.
+  optional string description = 11 [(.bhom.field_info).property = "Description"];
   // Full names of the protobuf messages the google.protobuf.Any of each item of the MethodValue can hold, for example bhom.geometry.Point or google.protobuf.DoubleValue.
   // One name for a concrete type, one per implementation for an interface or base class, and google.protobuf.Any when any BHoM message or wrapper is possible.
   // Empty if the type has no protobuf definition, so the output is left out.
@@ -70,8 +70,8 @@ message MethodOutput {
   bool is_list = 13 [(.bhom.field_info).property = "IsList"];
   // For an enum, the names of its values. They are returned as google.protobuf.StringValue.
   repeated string allowed_values = 14 [(.bhom.field_info).property = "AllowedValues"];
-  // For a physical quantity, its name and SI unit, for example Length [m]. Values are always in SI units.
-  string quantity = 15 [(.bhom.field_info).property = "Quantity"];
+  // For a physical quantity, its name and SI unit, for example Length [m]. Values are always in SI units. Null if the value is not a quantity.
+  optional string quantity = 15 [(.bhom.field_info).property = "Quantity"];
 }
 
 // A value passed to or returned from a BHoM method.
@@ -89,8 +89,8 @@ message MethodsRequest {
   option (.bhom.message_info).csharp_type = "BH.oM.Adapters.Protobuf.Methods.MethodsRequest";
   // Words to search for, ignoring case, for example closest point line. Only methods whose name, declaring type or description contains every word are returned.
   // The best matches come first: words found in the name count most. Leave empty to get all methods.
-  string filter = 10 [(.bhom.field_info).property = "Filter"];
-  // If true, each method only has its name, declaring type, the first sentence of its description, and the names and types of its inputs and outputs, with whether each input is optional.
+  optional string filter = 10 [(.bhom.field_info).property = "Filter"];
+  // If true, each method only has its name, declaring type, the first sentence of its description, and the names and types of its inputs and outputs, with whether each input is optional. The other text fields are left out (null).
   // This keeps a search small: ask again with a narrower filter for the full definitions.
   bool compact = 11 [(.bhom.field_info).property = "Compact"];
   // Largest number of methods to return, best matches first. 0 returns all matches.
@@ -110,9 +110,9 @@ message MethodsResponse {
 message RunMethodRequest {
   option (.bhom.message_info).csharp_type = "BH.oM.Adapters.Protobuf.Methods.RunMethodRequest";
   // Name of the method to run, for example Length.
-  string name = 2 [(.bhom.field_info).property = "Name"];
-  // Full name of the class defining the method, as in MethodDefinition.DeclaringType. Leave empty to run an extension method on the first input.
-  string declaring_type = 10 [(.bhom.field_info).property = "DeclaringType"];
+  optional string name = 2 [(.bhom.field_info).property = "Name"];
+  // Full name of the class defining the method, as in MethodDefinition.DeclaringType. Leave out, or leave empty, to run an extension method on the first input.
+  optional string declaring_type = 10 [(.bhom.field_info).property = "DeclaringType"];
   // Types of the inputs, as in MethodInput.Type, to pick one overload. Leave empty to pick the first overload the inputs fit.
   repeated string input_types = 11 [(.bhom.field_info).property = "InputTypes"];
   // The inputs, in order. Optional inputs at the end can be left out to use their default values.
@@ -136,11 +136,11 @@ message RunMethodResponse {
 message PropertyResolution {
   option (.bhom.message_info).csharp_type = "BH.oM.Adapters.Protobuf.PropertyResolution";
   // Full name of the C# type that owns the property.
-  string type_name = 10 [(.bhom.field_info).property = "TypeName"];
+  optional string type_name = 10 [(.bhom.field_info).property = "TypeName"];
   // Name of the property.
-  string property_name = 11 [(.bhom.field_info).property = "PropertyName"];
+  optional string property_name = 11 [(.bhom.field_info).property = "PropertyName"];
   // Full name of the interface or abstract class the property is typed as.
-  string union_type_name = 12 [(.bhom.field_info).property = "UnionTypeName"];
+  optional string union_type_name = 12 [(.bhom.field_info).property = "UnionTypeName"];
   // How the property was handled.
   UnionResolution resolution = 13 [(.bhom.field_info).property = "Resolution"];
 }
@@ -154,7 +154,7 @@ message ProtoConfig {
   // Only assemblies whose AssemblyDescriptionAttribute points to one of these repositories are included. Leave empty to include every repository of the organisations above.
   repeated string repositories_to_include = 11 [(.bhom.field_info).property = "RepositoriesToInclude"];
   // Root package and folder name of the generated files. A file for the Structure_oM assembly is written to <RootPackage>/structure.proto in package <RootPackage>.structure.
-  string root_package = 12 [(.bhom.field_info).property = "RootPackage"];
+  optional string root_package = 12 [(.bhom.field_info).property = "RootPackage"];
   // Groups of assemblies and namespaces that are written to one shared file instead of one file per assembly.
   // Grouping assemblies whose interfaces are implemented in each other avoids circular imports between the generated files.
   repeated ProtoFileGroup file_groups = 13 [(.bhom.field_info).property = "FileGroups"];
@@ -175,22 +175,22 @@ message ProtoConfig {
 message ProtoFile {
   option (.bhom.message_info).csharp_type = "BH.oM.Adapters.Protobuf.ProtoFile";
   // Path of the file relative to the root of the proto folder, for example bhom/structure.proto. This is also the path used to import the file.
-  string path = 10 [(.bhom.field_info).property = "Path"];
+  optional string path = 10 [(.bhom.field_info).property = "Path"];
   // Protocol Buffers package of the file, for example bhom.structure.
-  string package = 11 [(.bhom.field_info).property = "Package"];
+  optional string package = 11 [(.bhom.field_info).property = "Package"];
   // Paths of the other files this file imports.
   repeated string imports = 12 [(.bhom.field_info).property = "Imports"];
   // Names of the assemblies whose types are defined in this file.
   repeated string assemblies = 13 [(.bhom.field_info).property = "Assemblies"];
   // Full text content of the .proto file.
-  string content = 14 [(.bhom.field_info).property = "Content"];
+  optional string content = 14 [(.bhom.field_info).property = "Content"];
 }
 
 // A set of assemblies and/or namespaces whose types are written to one shared .proto file.
 message ProtoFileGroup {
   option (.bhom.message_info).csharp_type = "BH.oM.Adapters.Protobuf.ProtoFileGroup";
   // Name of the group. Used as the file name and the last part of the package name, for example disciplines gives bhom/disciplines.proto.
-  string name = 2 [(.bhom.field_info).property = "Name"];
+  optional string name = 2 [(.bhom.field_info).property = "Name"];
   // Names of the assemblies whose types belong to this group, for example Structure_oM.
   repeated string assemblies = 10 [(.bhom.field_info).property = "Assemblies"];
   // Namespace segments that place a type in this group regardless of its assembly.

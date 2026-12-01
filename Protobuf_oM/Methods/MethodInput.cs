@@ -39,13 +39,13 @@ namespace BH.oM.Adapters.Protobuf.Methods
         [Description("Full name of the C# type of the input, with generic arguments in angle brackets, for example System.Collections.Generic.List<BH.oM.Geometry.Point>.")]
         public virtual string Type { get; set; } = "";
 
-        [Description("Description of the input, from its Input attribute.")]
+        [Description("Description of the input, from its Input attribute. Null if it has none.")]
         public virtual string Description { get; set; } = "";
 
         [Description("True if the input has a default value, so it can be left out of a call.")]
         public virtual bool IsOptional { get; set; } = false;
 
-        [Description("The default value as text, for example 1E-06 or null, used when an optional input is left out. Empty for a required input.")]
+        [Description("The default value as text, for example 1E-06, or the text null for a default of null. It is used when an optional input is left out. Null (absent) for a required input.")]
         public virtual string DefaultValue { get; set; } = "";
 
         [Description("Full names of the protobuf messages to pack into the google.protobuf.Any of each item of the MethodValue, for example bhom.geometry.Line or google.protobuf.DoubleValue. \n" +
@@ -59,7 +59,7 @@ namespace BH.oM.Adapters.Protobuf.Methods
         [Description("For an enum, the names of its values. They are given as google.protobuf.StringValue.")]
         public virtual List<string> AllowedValues { get; set; } = new List<string>();
 
-        [Description("For a physical quantity, its name and SI unit, for example Length [m]. Values are always in SI units.")]
+        [Description("For a physical quantity, its name and SI unit, for example Length [m]. Values are always in SI units. Null if the value is not a quantity.")]
         public virtual string Quantity { get; set; } = "";
 
         /***************************************************/

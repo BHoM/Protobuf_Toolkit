@@ -39,7 +39,7 @@ namespace BH.oM.Adapters.Protobuf.Methods
         [Description("Full name of the C# type of the output, with generic arguments in angle brackets.")]
         public virtual string Type { get; set; } = "";
 
-        [Description("Description of the output, from its Output or MultiOutput attribute.")]
+        [Description("Description of the output, from its Output or MultiOutput attribute. Null if it has none.")]
         public virtual string Description { get; set; } = "";
 
         [Description("Full names of the protobuf messages the google.protobuf.Any of each item of the MethodValue can hold, for example bhom.geometry.Point or google.protobuf.DoubleValue. \n" +
@@ -53,7 +53,7 @@ namespace BH.oM.Adapters.Protobuf.Methods
         [Description("For an enum, the names of its values. They are returned as google.protobuf.StringValue.")]
         public virtual List<string> AllowedValues { get; set; } = new List<string>();
 
-        [Description("For a physical quantity, its name and SI unit, for example Length [m]. Values are always in SI units.")]
+        [Description("For a physical quantity, its name and SI unit, for example Length [m]. Values are always in SI units. Null if the value is not a quantity.")]
         public virtual string Quantity { get; set; } = "";
 
         /***************************************************/

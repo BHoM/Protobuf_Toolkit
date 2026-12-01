@@ -36,7 +36,7 @@ namespace BH.oM.Adapters.Protobuf.Methods
             "The best matches come first: words found in the name count most. Leave empty to get all methods.")]
         public virtual string Filter { get; set; } = "";
 
-        [Description("If true, each method only has its name, declaring type, the first sentence of its description, and the names and types of its inputs and outputs, with whether each input is optional. \n" +
+        [Description("If true, each method only has its name, declaring type, the first sentence of its description, and the names and types of its inputs and outputs, with whether each input is optional. The other text fields are left out (null). \n" +
             "This keeps a search small: ask again with a narrower filter for the full definitions.")]
         public virtual bool Compact { get; set; } = false;
 

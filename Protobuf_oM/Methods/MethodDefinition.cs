@@ -42,7 +42,7 @@ namespace BH.oM.Adapters.Protobuf.Methods
         [Description("Name of the assembly defining the method, for example Geometry_Engine.")]
         public virtual string Assembly { get; set; } = "";
 
-        [Description("Description of the method, from its Description attribute.")]
+        [Description("Description of the method, from its Description attribute. Null if it has none.")]
         public virtual string Description { get; set; } = "";
 
         [Description("True if the method is an extension method, so it can also be run by name on its first input.")]
