@@ -26,6 +26,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
 using BH.Engine.Adapters.Protobuf;
 using BH.Engine.Reflection;
 using BH.oM.Adapters.Protobuf.Methods;
@@ -41,38 +42,59 @@ namespace BH.Adapter.Protobuf
         /**** Public Methods                            ****/
         /***************************************************/
 
+        // Runs can happen at the same time. The BHoM event log is one list for the whole process, so instead of reading it, the
+        // events recorded during a run are collected as they are raised, into the list of the run that raised them.
         public static RunMethodResponse Run(RunMethodRequest request)
         {
-            // BHoM events are shared by the whole process: one run at a time, so the events collected are those of this run.
-            lock (m_Lock)
-            {
-                BH.Engine.Base.Compute.ClearCurrentEvents();
-                RunMethodResponse response = new RunMethodResponse();
-                try
-                {
-                    Run(request, response);
-                }
-                catch (Exception e)
-                {
-                    response.Success = false;
-                    BH.Engine.Base.Compute.RecordError($"The method server failed to run the method: {e.Message}");
-                }
+            List<Event> events = new List<Event>();
+            m_RunEvents.Value = events;
 
-                foreach (Event e in BH.Engine.Base.Query.CurrentEvents())
+            RunMethodResponse response = new RunMethodResponse();
+            try
+            {
+                Run(request, response);
+            }
+            catch (Exception e)
+            {
+                response.Success = false;
+                BH.Engine.Base.Compute.RecordError($"The method server failed to run the method: {e.Message}");
+            }
+            finally
+            {
+                m_RunEvents.Value = null;
+            }
+
+            lock (events)
+            {
+                foreach (Event e in events)
                 {
                     if (e.Type == EventType.Error)
                         response.Errors.Add(e.Message);
                     else if (e.Type == EventType.Warning)
                         response.Warnings.Add(e.Message);
                 }
-
-                BH.Engine.Base.Compute.ClearCurrentEvents();
-                return response;
             }
+
+            return response;
         }
 
         /***************************************************/
         /**** Private Methods                           ****/
+        /***************************************************/
+
+        // Adds an event recorded anywhere in the process to the run it was recorded in, if any. The run is found through an
+        // AsyncLocal, which also flows into tasks and parallel loops the method starts. Events recorded while BHoM is told to
+        // suppress them are not raised, so they are not collected either.
+        private static void OnEventRecorded(object sender, Event e)
+        {
+            List<Event> events = m_RunEvents.Value;
+            if (events == null || e == null)
+                return;
+
+            lock (events)
+                events.Add(e);
+        }
+
         /***************************************************/
 
         private static void Run(RunMethodRequest request, RunMethodResponse response)
@@ -445,7 +467,17 @@ namespace BH.Adapter.Protobuf
         /**** Private Fields                            ****/
         /***************************************************/
 
-        private static readonly object m_Lock = new object();
+        // The events of the run on the current thread or task, null outside of a run.
+        private static readonly AsyncLocal<List<Event>> m_RunEvents = new AsyncLocal<List<Event>>();
+
+        /***************************************************/
+        /**** Static Constructor                        ****/
+        /***************************************************/
+
+        static MethodRunner()
+        {
+            BH.Engine.Base.Compute.EventRecorded += OnEventRecorded;
+        }
 
         /***************************************************/
     }
