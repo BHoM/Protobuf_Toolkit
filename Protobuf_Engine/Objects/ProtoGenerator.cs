@@ -31,7 +31,7 @@ using BH.oM.Base;
 
 namespace BH.Engine.Adapters.Protobuf.Objects
 {
-    [Description("Walks the oM types by reflection and writes .proto files, mirroring the approach of the JSONSchema_Toolkit. - Concrete classes and enums are the roots. Interfaces and abstract classes are only emitted when a property uses them. - Inheritance is flattened: each message holds all public properties, inherited ones included. - Interfaces and abstract classes become union messages with a oneof over their implementations. - Types are split into one file per assembly, or per ProtoFileGroup. Unions whose implementations live in other files   would create circular imports, so they are defined on the consumer side, given an 'Any other' slot, or skipped.   ProtoConfig.OpenUnionTypes are always google.protobuf.Any (with the any_of option naming the interface), and   ProtoConfig.ClosedUnionTypes are always the union of their own file, without an 'other' slot. - Field numbers come from the registry in the ProtoSchemaMap and are never changed once assigned.")]
+    [Description("Walks the oM types by reflection and writes .proto files, mirroring the approach of the JSONSchema_Toolkit. - Concrete classes and enums are the roots. Interfaces and abstract classes are only emitted when a property uses them. - Inheritance is flattened: each message holds all public properties, inherited ones included. - Interfaces and abstract classes become union messages with a oneof over their implementations. - Each type is written to a file of its own, in one folder and package per namespace (or per assembly if ProtoConfig.SplitByNamespace is false, or per ProtoFileGroup),   e.g. bhom/structure/elements/bar.proto in package bhom.structure.elements. Types referencing each other in a cycle share a file, named after their interface.   Unions are resolved per assembly: unions whose implementations live in other assemblies   would create circular imports, so they are defined on the consumer side, given an 'Any other' slot, or skipped.   ProtoConfig.OpenUnionTypes are always google.protobuf.Any (with the any_of option naming the interface), and   ProtoConfig.ClosedUnionTypes are always the union of their own file, without an 'other' slot. - Field numbers come from the registry in the ProtoSchemaMap and are never changed once assigned.")]
     public class ProtoGenerator
     {
         /***************************************************/
@@ -40,14 +40,15 @@ namespace BH.Engine.Adapters.Protobuf.Objects
 
         private class FileBuilder
         {
-            public string Key = "";
+            public string Key = ""; // The unit the file is written for, or the first unit of the reference cycle sharing the file.
+            public string Module = ""; // The assembly, or ProtoFileGroup, the file belongs to. Unions are resolved per module.
+            public string PackageKey = "";
             public string Package = "";
             public string Path = "";
             public SortedDictionary<string, string> Definitions = new SortedDictionary<string, string>(StringComparer.Ordinal);
             public SortedDictionary<string, string> Wrappers = new SortedDictionary<string, string>(StringComparer.Ordinal);
             public SortedSet<string> Imports = new SortedSet<string>(StringComparer.Ordinal);
             public SortedSet<string> Assemblies = new SortedSet<string>(StringComparer.Ordinal);
-            public HashSet<string> UsedNames = new HashSet<string>();
         }
 
         private class SkipPropertyException : Exception
@@ -62,7 +63,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
 
         private readonly List<Assembly> m_Assemblies;
         private readonly ProtoConfig m_Config;
-        private readonly Dictionary<string, Dictionary<string, int>> m_Registry;
+        private Dictionary<string, Dictionary<string, int>> m_Registry;
         private readonly List<Type> m_AllTypes;
         private readonly Queue<Type> m_ToDo = new Queue<Type>();
         private readonly HashSet<Type> m_Seen = new HashSet<Type>();
@@ -70,9 +71,22 @@ namespace BH.Engine.Adapters.Protobuf.Objects
         private readonly Dictionary<string, FileBuilder> m_Files = new Dictionary<string, FileBuilder>();
         private readonly Dictionary<Type, List<Type>> m_Subtypes = new Dictionary<Type, List<Type>>();
         private readonly Dictionary<string, HashSet<string>> m_ClashingNames = new Dictionary<string, HashSet<string>>();
-        private readonly Dictionary<(Type, string), string> m_ConsumerUnions = new Dictionary<(Type, string), string>();
+        private readonly Dictionary<string, string> m_ConsumerUnions = new Dictionary<string, string>(); // Consumer union unit -> message name.
         private readonly List<PropertyResolution> m_Resolutions = new List<PropertyResolution>();
         private Dictionary<string, HashSet<string>> m_FileDependencies;
+        private readonly HashSet<(string, string)> m_FileEdges = new HashSet<(string, string)>(); // Imports between file keys.
+
+        // A unit is one definition written to its own file: a type ("T|<full name>"), a helper message ("H|<package key>|<name>")
+        // or a consumer side union ("C|<package key>|<interface full name>"). Units referencing each other in a cycle share a file.
+        private readonly Dictionary<string, string> m_UnitGroups = new Dictionary<string, string>(); // Unit -> first unit of its reference cycle.
+        private readonly Dictionary<string, string> m_GroupPackages = new Dictionary<string, string>(); // Cycle of units from several packages -> their common parent package.
+        private readonly Dictionary<string, string> m_UnitPackages = new Dictionary<string, string>(); // Unit -> package key of its namespace.
+        private readonly Dictionary<string, string> m_UnitStems = new Dictionary<string, string>(); // Unit -> file name, without folder and extension.
+        private readonly HashSet<string> m_UnionUnits = new HashSet<string>();
+        private readonly Dictionary<string, (string Package, string Folder)> m_PackageNames = new Dictionary<string, (string, string)>();
+        private readonly Dictionary<string, HashSet<string>> m_PackageUsedNames = new Dictionary<string, HashSet<string>>();
+        private readonly HashSet<string> m_Paths = new HashSet<string>();
+        private string m_CurrentUnitPackage; // Package key of the namespace of the definition being generated: helper messages go there.
         private FileBuilder m_Current;
         private Type m_CurrentOwner;
         private PropertyInfo m_CurrentProperty;
@@ -106,6 +120,39 @@ namespace BH.Engine.Adapters.Protobuf.Objects
 
         public ProtoGenerationResult Generate()
         {
+            // A first pass with one file per definition finds the references between them.
+            // Definitions referencing each other in a cycle then share a file, and the definitions are generated again.
+            Dictionary<string, Dictionary<string, int>> registry = m_Registry.ToDictionary(kvp => kvp.Key, kvp => new Dictionary<string, int>(kvp.Value));
+            BH.Engine.Base.Compute.StartSuppressRecordingEvents(true, true, true);
+            try
+            {
+                Walk();
+            }
+            finally
+            {
+                BH.Engine.Base.Compute.StopSuppressRecordingEvents();
+            }
+
+            FindGroups();
+            Reset(registry);
+            Walk();
+
+            List<FileBuilder> files = m_Files.Values.Where(f => f.Definitions.Count > 0 || f.Wrappers.Count > 0).OrderBy(f => f.Path, StringComparer.Ordinal).ToList();
+
+            return new ProtoGenerationResult
+            {
+                Files = new[] { OptionsFile() }.Concat(files.Select(ToProtoFile)).ToList(),
+                Resolutions = m_Resolutions,
+                ImportCycles = FindCycles(files.ToDictionary(f => f.Path, f => f.Imports.Where(i => !i.StartsWith("google/")).ToList()))
+            };
+        }
+
+        /***************************************************/
+        /**** Private Methods - Walking passes          ****/
+        /***************************************************/
+
+        private void Walk()
+        {
             List<Type> roots = m_AllTypes
                 .Where(t => !(t.IsAbstract && t.IsSealed) && !typeof(Attribute).IsAssignableFrom(t))
                 .Where(t => t.IsEnum || (t.IsClass && !t.IsAbstract && typeof(IObject).IsAssignableFrom(t)))
@@ -119,7 +166,10 @@ namespace BH.Engine.Adapters.Protobuf.Objects
             {
                 Type type = m_ToDo.Dequeue();
                 m_Current = FileOf(type);
+                m_CurrentUnitPackage = PackageKey(type);
                 m_Current.Assemblies.Add(type.Assembly.GetName().Name);
+                if (ProtoTypes.IsUnion(type))
+                    m_UnionUnits.Add(UnitKey(type));
                 try
                 {
                     if (type.IsEnum)
@@ -134,22 +184,116 @@ namespace BH.Engine.Adapters.Protobuf.Objects
                     BH.Engine.Base.Compute.RecordWarning($"Could not generate a definition for {type.FullName}: {e.Message}");
                 }
             }
+        }
 
-            List<FileBuilder> files = m_Files.Values.Where(f => f.Definitions.Count > 0).OrderBy(f => f.Path, StringComparer.Ordinal).ToList();
+        /***************************************************/
 
-            return new ProtoGenerationResult
+        // Clears everything the first pass generated, keeping the cycles it found. The field numbers go back to those of the previous schema.
+        private void Reset(Dictionary<string, Dictionary<string, int>> registry)
+        {
+            m_Registry = registry;
+            m_ToDo.Clear();
+            m_Seen.Clear();
+            m_Names.Clear();
+            m_Files.Clear();
+            m_Paths.Clear();
+            m_PackageNames.Clear();
+            m_PackageUsedNames.Clear();
+            m_ConsumerUnions.Clear();
+            m_Resolutions.Clear();
+            m_FileEdges.Clear();
+            m_ClashingNames.Clear();
+            m_Current = null;
+            m_CurrentUnitPackage = null;
+            m_CurrentOwner = null;
+            m_CurrentProperty = null;
+            m_CurrentAnyOf = null;
+            FindClashingNames();
+        }
+
+        /***************************************************/
+
+        // Units referencing each other in a cycle share a file, named after the interface or abstract class of the cycle where there is one,
+        // e.g. ICurve, PolyCurve and BoundaryCurve in bhom/geometry/i_curve.proto. A file has one package: units of several namespaces
+        // in one cycle go to the package of their common parent namespace.
+        private void FindGroups()
+        {
+            Dictionary<string, List<string>> graph = m_FileEdges
+                .Where(e => e.Item1 != e.Item2)
+                .GroupBy(e => e.Item1)
+                .ToDictionary(g => g.Key, g => g.Select(e => e.Item2).Distinct().ToList());
+
+            foreach (List<string> cycle in FindCycles(graph))
             {
-                Files = new[] { OptionsFile() }.Concat(files.Select(ToProtoFile)).ToList(),
-                Resolutions = m_Resolutions,
-                ImportCycles = FindCycles(files.ToDictionary(f => f.Path, f => f.Imports.Where(i => !i.StartsWith("google/")).ToList()))
-            };
+                string first = cycle
+                    .OrderBy(u => m_UnionUnits.Contains(u) ? 0 : u.StartsWith("T|") ? 1 : 2)
+                    .ThenBy(u => u, StringComparer.Ordinal)
+                    .First();
+
+                foreach (string unit in cycle)
+                    m_UnitGroups[unit] = first;
+
+                List<string> packages = cycle.Select(u => m_UnitPackages[u]).Distinct().ToList();
+                if (packages.Count > 1)
+                    m_GroupPackages[first] = CommonParentKey(packages);
+            }
+        }
+
+        /***************************************************/
+
+        // Key of the common parent namespace of the packages, e.g. Test_oM|BH.oM.Test for BH.oM.Test and BH.oM.Test.Results.
+        private static string CommonParentKey(List<string> keys)
+        {
+            List<string> withNamespace = keys.Where(k => k.Contains("|")).ToList();
+            if (withNamespace.Count < keys.Count)
+                return keys.First(k => !k.Contains("|")); // A file group takes in the namespaces it has a cycle with.
+
+            List<string> modules = withNamespace.Select(k => k.Split('|')[0]).Distinct().ToList();
+            if (modules.Count > 1)
+                BH.Engine.Base.Compute.RecordWarning($"Types of the namespaces {string.Join(", ", keys)} of different assemblies reference each other. They share one file.");
+
+            List<string[]> namespaces = withNamespace.Select(k => k.Split('|')[1].Split('.')).ToList();
+            int length = 0;
+            while (namespaces.All(n => n.Length > length && n[length] == namespaces[0][length]))
+                length++;
+
+            return modules[0] + "|" + string.Join(".", namespaces[0].Take(length));
         }
 
         /***************************************************/
         /**** Private Methods - Files                   ****/
         /***************************************************/
 
-        private string FileKey(Type type)
+        private static string UnitKey(Type type) => "T|" + type.FullName;
+
+        /***************************************************/
+
+        // The package of a type's namespace, or of its module if not split by namespace.
+        private string PackageKey(Type type)
+        {
+            string module = ModuleKey(type);
+            if (!m_Config.SplitByNamespace || m_Config.FileGroups.Any(g => g.Name == module))
+                return module;
+
+            return module + "|" + HomeNamespace(type);
+        }
+
+        /***************************************************/
+
+        // The package a unit is written to: its own, or the common one of the reference cycle it shares a file with.
+        private string FinalPackageKey(string unit, string packageKey)
+        {
+            return m_GroupPackages.TryGetValue(GroupKey(unit), out string common) ? common : packageKey;
+        }
+
+        private string FinalPackageKey(Type type) => FinalPackageKey(UnitKey(type), PackageKey(type));
+
+        private string GroupKey(string unit) => m_UnitGroups.TryGetValue(unit, out string group) ? group : unit;
+
+        /***************************************************/
+
+        // The assembly, or ProtoFileGroup, a type belongs to. Unions are resolved per module.
+        private string ModuleKey(Type type)
         {
             // A closed generic belongs with the assembly that depends on all the others,
             // e.g. BHoMGroup<Bar> belongs with Structure_oM rather than BHoM.
@@ -194,21 +338,113 @@ namespace BH.Engine.Adapters.Protobuf.Objects
 
         /***************************************************/
 
+        // The namespace a type is written to. A closed generic goes with its generic definition when that is in its home assembly,
+        // e.g. IColumnConfiguration<IGeometricalSection> with BH.oM.Structure.FloorSystem, and otherwise with the argument from the home assembly,
+        // e.g. BHoMGroup<Bar> with BH.oM.Structure.Elements.
+        private static string HomeNamespace(Type type)
+        {
+            if (!type.IsConstructedGenericType)
+                return type.Namespace ?? "";
+
+            Assembly home = HomeAssembly(type);
+            Type definition = type.GetGenericTypeDefinition();
+            if (definition.Assembly == home)
+                return definition.Namespace ?? "";
+
+            Type argument = type.GetGenericArguments().Reverse().FirstOrDefault(a => HomeAssembly(a) == home);
+            return argument != null ? HomeNamespace(argument) : definition.Namespace ?? "";
+        }
+
+        /***************************************************/
+
         private FileBuilder FileOf(Type type)
         {
-            string key = FileKey(type);
+            return FileOf(UnitKey(type), PackageKey(type), () => FileStem(type));
+        }
+
+        /***************************************************/
+
+        // File name of a type: its message name in snake case, without the I of an interface (ICurve -> curve.proto),
+        // unless a type of that name is in the same package.
+        private string FileStem(Type type) => FileStem(Name(type), type.IsInterface, FinalPackageKey(type));
+
+        private string FileStem(string name, bool isInterface, string packageKey)
+        {
+            if (isInterface && name.Length > 1 && name[0] == 'I' && char.IsUpper(name[1]))
+            {
+                string stripped = name.Substring(1);
+                if (!m_AllTypes.Any(t => FinalPackageKey(t) == packageKey && SimpleName(t) == stripped))
+                    name = stripped;
+            }
+            return Snake(name);
+        }
+
+        /***************************************************/
+
+        // Each unit has a file of its own, named after it, in the folder of its package: e.g. BH.oM.Structure.Elements.Bar
+        // -> bhom/structure/elements/bar.proto, package bhom.structure.elements. Units referencing each other in a cycle share a file.
+        private FileBuilder FileOf(string unit, string packageKey, Func<string> stem)
+        {
+            if (!m_UnitPackages.ContainsKey(unit))
+                m_UnitPackages[unit] = packageKey;
+            if (!m_UnitStems.ContainsKey(unit))
+                m_UnitStems[unit] = stem();
+
+            string key = GroupKey(unit);
             if (m_Files.TryGetValue(key, out FileBuilder file))
                 return file;
 
-            string shortName = key == "BHoM" ? "base" : key.Replace("_oM", "").Replace(".", "_").ToLowerInvariant();
+            string finalPackage = FinalPackageKey(unit, packageKey);
+            (string package, string folder) = PackageName(finalPackage);
+            string name = m_UnitStems.TryGetValue(key, out string groupStem) ? groupStem : m_UnitStems[unit];
+            string path = folder + "/" + name + ".proto";
+            for (int i = 2; path == OptionsPath || m_Paths.Contains(path); i++)
+                path = folder + "/" + name + "_" + i + ".proto";
+            m_Paths.Add(path);
+
             file = new FileBuilder
             {
                 Key = key,
-                Package = m_Config.RootPackage + "." + shortName,
-                Path = m_Config.RootPackage + "/" + shortName + ".proto"
+                Module = finalPackage.Split('|')[0],
+                PackageKey = finalPackage,
+                Package = package,
+                Path = path
             };
             m_Files[key] = file;
             return file;
+        }
+
+        /***************************************************/
+
+        // BH.oM.Structure.SectionProperties -> package bhom.structure.section_properties, in the folder bhom/structure/section_properties.
+        private (string Package, string Folder) PackageName(string packageKey)
+        {
+            if (m_PackageNames.TryGetValue(packageKey, out (string, string) known))
+                return known;
+
+            string module = packageKey.Split('|')[0];
+            string[] parts = new string[0];
+            if (packageKey.Contains("|"))
+            {
+                string ns = packageKey.Split('|')[1];
+                if (ns.StartsWith("BH.oM."))
+                    ns = ns.Substring("BH.oM.".Length);
+                parts = ns.Split(new[] { '.' }, StringSplitOptions.RemoveEmptyEntries).Select(Snake).ToArray();
+            }
+            if (parts.Length == 0)
+                parts = new[] { module == "BHoM" ? "base" : Snake(module.Replace("_oM", "").Replace(".", "_")) };
+
+            // The same namespace in two assemblies: the second package gets the assembly name as a suffix.
+            string package = m_Config.RootPackage + "." + string.Join(".", parts);
+            if (m_PackageNames.Values.Any(p => p.Package == package))
+            {
+                parts[parts.Length - 1] += "_" + Snake(module.Replace("_oM", ""));
+                package = m_Config.RootPackage + "." + string.Join(".", parts);
+            }
+
+            (string, string) result = (package, m_Config.RootPackage + "/" + string.Join("/", parts));
+            m_PackageNames[packageKey] = result;
+            return result;
         }
 
         /***************************************************/
@@ -281,21 +517,29 @@ namespace BH.Engine.Adapters.Protobuf.Objects
 
         /***************************************************/
 
-        private static string Quote(string text) => "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+        private static string Quote(string text) => "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "\\r").Replace("\n", "\\n") + "\"";
 
         /***************************************************/
 
         // The custom options linking the generated definitions back to the C# oM. Other platforms can ignore them.
         private ProtoFile OptionsFile()
         {
+            // The version is only written here, so a new BHoM release does not change every file.
+            Version version = typeof(IObject).Assembly.GetName().Version;
+            string bhomVersion = $"{version.Major}.{version.Minor}";
+
             StringBuilder sb = new StringBuilder();
             sb.AppendLine("// AUTO-GENERATED by Protobuf_Toolkit. Do not edit by hand.");
+            sb.AppendLine($"// Generated from BHoM {bhomVersion} (BHoM.dll {version}).");
             sb.AppendLine("// Custom options linking the generated messages and fields to the C# BHoM types and properties they represent.");
             sb.AppendLine("// Clients on other platforms can ignore them.");
             sb.AppendLine("syntax = \"proto3\";");
             sb.AppendLine($"package {m_Config.RootPackage};");
             sb.AppendLine();
             sb.AppendLine("import \"google/protobuf/descriptor.proto\";");
+            sb.AppendLine();
+            sb.AppendLine("// The BHoM version the schema was generated from, also readable from the compiled schema.");
+            sb.AppendLine($"option (.{m_Config.RootPackage}.schema_info).bhom_version = {Quote(bhomVersion)};");
             sb.AppendLine();
             sb.AppendLine("// Options on messages, e.g. option (.bhom.message_info).csharp_type = \"BH.oM.Structure.Elements.Bar\";");
             sb.AppendLine("message MessageInfo {");
@@ -320,6 +564,18 @@ namespace BH.Engine.Adapters.Protobuf.Objects
             sb.AppendLine($"  string csharp_enum = {ProtoSchema.CSharpEnumNumber};");
             sb.AppendLine("}");
             sb.AppendLine();
+            sb.AppendLine("// Options on this file, describing the whole schema. Every generated file imports this one, so they travel with any copy of the schema.");
+            sb.AppendLine("message SchemaInfo {");
+            sb.AppendLine("  // Version of BHoM (BHoM.dll) the schema was generated from, as <major>.<minor>, e.g. \"10.0\".");
+            sb.AppendLine($"  string bhom_version = {ProtoSchema.BHoMVersionNumber};");
+            sb.AppendLine("}");
+            sb.AppendLine();
+            sb.AppendLine("// Options on enum values, e.g. [(.bhom.enum_value_info).display_text = \"Singly Symmetric Major\"].");
+            sb.AppendLine("message EnumValueInfo {");
+            sb.AppendLine("  // Text to show for the value in user interfaces, from its DisplayText attribute.");
+            sb.AppendLine($"  string display_text = {ProtoSchema.DisplayTextNumber};");
+            sb.AppendLine("}");
+            sb.AppendLine();
             sb.AppendLine("// One number for each kind of options, so new options never need a new number.");
             sb.AppendLine("extend google.protobuf.MessageOptions {");
             sb.AppendLine($"  MessageInfo message_info = {ProtoSchema.InfoOption};");
@@ -331,6 +587,14 @@ namespace BH.Engine.Adapters.Protobuf.Objects
             sb.AppendLine();
             sb.AppendLine("extend google.protobuf.EnumOptions {");
             sb.AppendLine($"  EnumInfo enum_info = {ProtoSchema.InfoOption};");
+            sb.AppendLine("}");
+            sb.AppendLine();
+            sb.AppendLine("extend google.protobuf.EnumValueOptions {");
+            sb.AppendLine($"  EnumValueInfo enum_value_info = {ProtoSchema.InfoOption};");
+            sb.AppendLine("}");
+            sb.AppendLine();
+            sb.AppendLine("extend google.protobuf.FileOptions {");
+            sb.AppendLine($"  SchemaInfo schema_info = {ProtoSchema.InfoOption};");
             sb.AppendLine("}");
 
             return new ProtoFile
@@ -361,12 +625,19 @@ namespace BH.Engine.Adapters.Protobuf.Objects
         // Reference to a type from the current file: qualified and imported when it lives in another file.
         private string Reference(Type type)
         {
-            FileBuilder target = FileOf(type);
-            if (target == m_Current)
-                return Name(type);
+            return Reference(FileOf(type), Name(type));
+        }
 
+        /***************************************************/
+
+        private string Reference(FileBuilder target, string name)
+        {
+            if (target == m_Current)
+                return name;
+
+            m_FileEdges.Add((m_Current.Key, target.Key));
             m_Current.Imports.Add(target.Path);
-            return "." + target.Package + "." + Name(type);
+            return "." + target.Package + "." + name;
         }
 
         /***************************************************/
@@ -379,8 +650,8 @@ namespace BH.Engine.Adapters.Protobuf.Objects
 
         /***************************************************/
 
-        // Files a given file can import without creating a cycle: those holding the assemblies its own assemblies reference.
-        private HashSet<string> Dependencies(string fileKey)
+        // Modules a given module can import without creating a cycle: those holding the assemblies its own assemblies reference.
+        private HashSet<string> Dependencies(string moduleKey)
         {
             if (m_FileDependencies == null)
             {
@@ -390,7 +661,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
 
                 foreach (Type type in m_AllTypes)
                 {
-                    string key = FileKey(type);
+                    string key = ModuleKey(type);
                     if (!m_FileDependencies.TryGetValue(key, out HashSet<string> set))
                         m_FileDependencies[key] = set = new HashSet<string>();
 
@@ -404,7 +675,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
                     kvp.Value.Remove(kvp.Key);
             }
 
-            return m_FileDependencies.TryGetValue(fileKey, out HashSet<string> result) ? result : new HashSet<string>();
+            return m_FileDependencies.TryGetValue(moduleKey, out HashSet<string> result) ? result : new HashSet<string>();
         }
 
         /***************************************************/
@@ -452,18 +723,20 @@ namespace BH.Engine.Adapters.Protobuf.Objects
 
         /***************************************************/
 
-        private bool IsCrossFileUnion(Type type)
+        // Unions are resolved per module (assembly or file group), not per file: implementations in other namespace files of the
+        // same module still get a typed slot, as the namespace files are merged where that would create circular imports.
+        private bool IsCrossModuleUnion(Type type)
         {
-            return ProtoTypes.IsUnion(type) && Subtypes(type).Any(s => FileKey(s) != FileKey(type));
+            return ProtoTypes.IsUnion(type) && Subtypes(type).Any(s => ModuleKey(s) != ModuleKey(type));
         }
 
         /***************************************************/
 
-        // A union with no implementations in its own file is a plain google.protobuf.Any.
+        // A union with no implementations in its own module is a plain google.protobuf.Any.
         private bool IsAnyUnion(Type type)
         {
-            string home = FileKey(type);
-            return ProtoTypes.IsUnion(type) && !Subtypes(type).Any(s => FileKey(s) == home);
+            string home = ModuleKey(type);
+            return ProtoTypes.IsUnion(type) && !Subtypes(type).Any(s => ModuleKey(s) == home);
         }
 
         /***************************************************/
@@ -486,9 +759,9 @@ namespace BH.Engine.Adapters.Protobuf.Objects
 
         private bool CanDefineOnConsumerSide(Type union)
         {
-            HashSet<string> dependencies = Dependencies(m_Current.Key);
+            HashSet<string> dependencies = Dependencies(m_Current.Module);
             List<Type> subtypes = Subtypes(union);
-            return subtypes.Count > 0 && subtypes.All(s => FileKey(s) == m_Current.Key || dependencies.Contains(FileKey(s)));
+            return subtypes.Count > 0 && subtypes.All(s => ModuleKey(s) == m_Current.Module || dependencies.Contains(ModuleKey(s)));
         }
 
         /***************************************************/
@@ -511,13 +784,13 @@ namespace BH.Engine.Adapters.Protobuf.Objects
         /**** Private Methods - Naming                  ****/
         /***************************************************/
 
-        // Names that occur more than once within a file always get their namespace as a prefix,
+        // Names that occur more than once within a package always get their namespace as a prefix,
         // so the name a type gets does not depend on the order the types are generated in.
         private void FindClashingNames()
         {
-            foreach (IGrouping<string, Type> file in m_AllTypes.GroupBy(FileKey))
+            foreach (IGrouping<string, Type> package in m_AllTypes.GroupBy(FinalPackageKey))
             {
-                m_ClashingNames[file.Key] = new HashSet<string>(file
+                m_ClashingNames[package.Key] = new HashSet<string>(package
                     .GroupBy(SimpleName)
                     .Where(g => g.Count() > 1)
                     .Select(g => g.Key));
@@ -541,14 +814,23 @@ namespace BH.Engine.Adapters.Protobuf.Objects
             if (m_Names.TryGetValue(type, out string name))
                 return name;
 
-            FileBuilder file = FileOf(type);
+            string package = FinalPackageKey(type);
             name = SimpleName(type);
-            if (m_ClashingNames.TryGetValue(file.Key, out HashSet<string> clashing) && clashing.Contains(name))
+            if (m_ClashingNames.TryGetValue(package, out HashSet<string> clashing) && clashing.Contains(name))
                 name = Ascii(type.Namespace.Replace("BH.oM.", "").Replace(".", "_")) + "_" + name;
 
-            file.UsedNames.Add(name);
+            UsedNames(package).Add(name);
             m_Names[type] = name;
             return name;
+        }
+
+        /***************************************************/
+
+        private HashSet<string> UsedNames(string packageKey)
+        {
+            if (!m_PackageUsedNames.TryGetValue(packageKey, out HashSet<string> names))
+                m_PackageUsedNames[packageKey] = names = new HashSet<string>();
+            return names;
         }
 
         /***************************************************/
@@ -683,7 +965,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
             foreach (Type subtype in subtypes)
             {
                 Enqueue(subtype);
-                if (FileKey(subtype) != m_Current.Key)
+                if (ModuleKey(subtype) != m_Current.Module)
                     continue;
 
                 int number = FieldNumber(type, subtype.FullName, 1);
@@ -691,18 +973,18 @@ namespace BH.Engine.Adapters.Protobuf.Objects
                 slots.Add(subtype.FullName);
             }
 
-            List<Type> external = subtypes.Where(s => FileKey(s) != m_Current.Key).ToList();
+            List<Type> external = subtypes.Where(s => ModuleKey(s) != m_Current.Module).ToList();
             if (external.Count > 0)
             {
-                List<string> files = external.Select(s => FileOf(s).Path).Distinct().OrderBy(s => s, StringComparer.Ordinal).ToList();
+                List<string> packages = external.Select(s => FileOf(s).Package).Distinct().OrderBy(s => s, StringComparer.Ordinal).ToList();
                 if (IsClosedUnion(type))
                 {
-                    // Closed union: only the implementations of this file are exchanged.
-                    sb.AppendLine($"    // Implementations defined in other files are not exchanged ({external.Count}, in {string.Join(", ", files)})");
+                    // Closed union: only the implementations of this assembly are exchanged.
+                    sb.AppendLine($"    // Implementations defined in other assemblies are not exchanged ({external.Count}, in packages {string.Join(", ", packages)})");
                 }
                 else
                 {
-                    sb.AppendLine($"    // Implementations defined in other files ({external.Count}, in {string.Join(", ", files)})");
+                    sb.AppendLine($"    // Implementations defined in other assemblies ({external.Count}, in packages {string.Join(", ", packages)})");
                     sb.AppendLine($"    {WellKnown("google.protobuf.Any", "google/protobuf/any.proto")} other = {ProtoTypes.OtherFieldNumber};");
                 }
             }
@@ -727,19 +1009,29 @@ namespace BH.Engine.Adapters.Protobuf.Objects
 
         private string ConsumerUnion(Type union)
         {
-            (Type, string) key = (union, m_Current.Key);
-            if (m_ConsumerUnions.TryGetValue(key, out string name))
-                return name;
+            // One consumer side union per interface and package, in a file of its own.
+            string unit = "C|" + m_CurrentUnitPackage + "|" + union.FullName;
+            string packageKey = FinalPackageKey(unit, m_CurrentUnitPackage);
+            if (!m_ConsumerUnions.TryGetValue(unit, out string name))
+            {
+                name = Ascii(union.Name);
+                if (UsedNames(packageKey).Contains(name) || m_AllTypes.Any(t => FinalPackageKey(t) == packageKey && SimpleName(t) == name))
+                    name += "_Union";
+                UsedNames(packageKey).Add(name);
+                m_ConsumerUnions[unit] = name;
+            }
 
-            name = Ascii(union.Name);
-            if (m_Current.UsedNames.Contains(name) || m_AllTypes.Any(t => FileKey(t) == m_Current.Key && SimpleName(t) == name))
-                name += "_Union";
-            m_Current.UsedNames.Add(name);
-            m_ConsumerUnions[key] = name;
+            string unionName = name;
+            FileBuilder file = FileOf(unit, m_CurrentUnitPackage, () => FileStem(unionName, union.IsInterface, packageKey));
+            if (file.Definitions.ContainsKey(unit))
+                return Reference(file, name);
 
+            FileBuilder caller = m_Current;
+            m_Current = file;
+            m_Current.Assemblies.UnionWith(caller.Assemblies);
             StringBuilder sb = new StringBuilder();
-            sb.AppendLine($"// Union of {union.FullName}, declared in {FileOf(union).Path}.");
-            sb.AppendLine("// Defined in this file because all implementations live in this file and its dependencies, which the interface's own file cannot import.");
+            sb.AppendLine($"// Union of {union.FullName}, which is declared in {union.Assembly.GetName().Name}.");
+            sb.AppendLine("// Defined in this package because all implementations live in its assembly and the assemblies it depends on, which the interface's own package cannot import.");
             sb.AppendLine($"message {name} {{");
             sb.AppendLine($"  option {MessageOption("csharp_type")} = {Quote(union.FullName)};");
             sb.AppendLine("  oneof value {");
@@ -756,8 +1048,9 @@ namespace BH.Engine.Adapters.Protobuf.Objects
             sb.AppendLine("  }");
             ReserveUnusedSlots(sb, union, slots);
             sb.AppendLine("}");
-            m_Current.Definitions[union.FullName + "@consumer"] = sb.ToString();
-            return name;
+            m_Current.Definitions[unit] = sb.ToString();
+            m_Current = caller;
+            return Reference(file, name);
         }
 
         /***************************************************/
@@ -777,7 +1070,15 @@ namespace BH.Engine.Adapters.Protobuf.Objects
             if (!values.Contains(0))
                 sb.AppendLine($"  {prefix}_UNSPECIFIED = 0;  // proto3 requires a zero value.");
             for (int i = 0; i < names.Length; i++)
-                sb.AppendLine($"  {prefix}_{Snake(names[i]).ToUpperInvariant()} = {values[i]};");
+            {
+                // The Description of the value becomes its leading comment, which protoc keeps as documentation for the generated code.
+                // The DisplayText becomes an option, so it is also available from the compiled schema.
+                FieldInfo member = type.GetField(names[i], BindingFlags.Public | BindingFlags.Static);
+                Comment(sb, member?.GetCustomAttribute<DescriptionAttribute>()?.Description, "  ");
+                string displayText = member?.GetCustomAttribute<BH.oM.Base.Attributes.DisplayTextAttribute>()?.Text;
+                string options = string.IsNullOrWhiteSpace(displayText) ? "" : $" [{Option("enum_value_info", "display_text")} = {Quote(displayText)}]";
+                sb.AppendLine($"  {prefix}_{Snake(names[i]).ToUpperInvariant()} = {values[i]}{options};");
+            }
 
             sb.AppendLine("}");
             return sb.ToString();
@@ -883,7 +1184,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
 
                 if (IsClosedUnion(type))
                 {
-                    if (IsCrossFileUnion(type))
+                    if (IsCrossModuleUnion(type))
                         Resolve(type, UnionResolution.Closed);
                     Enqueue(type);
                     return Reference(type);
@@ -897,7 +1198,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
                     return WellKnown("google.protobuf.Any", "google/protobuf/any.proto");
                 }
 
-                if (IsCrossFileUnion(type))
+                if (IsCrossModuleUnion(type))
                 {
                     if (m_Config.ConsumerSideUnions && CanDefineOnConsumerSide(type))
                     {
@@ -936,22 +1237,23 @@ namespace BH.Engine.Adapters.Protobuf.Objects
         // Wrapper messages for nested collections ({1: repeated items}) and dictionaries with other keys ({1: key, 2: value}).
         private string Wrapper(Type first, Type second)
         {
-            string note = null;
-            if (second == null)
+            return HelperMessage(() =>
             {
-                string inner = ElementType(first, ref note);
-                string name = "ListOf" + WrapperPart(inner);
-                m_Current.Wrappers[name] = $"message {name} {{\n  repeated {inner} items = 1;\n}}\n";
-                return name;
-            }
-            else
-            {
-                string key = ElementType(first, ref note);
-                string value = ProtoTypes.IsCollection(second, out Type item) ? "repeated " + ElementType(item, ref note) : ElementType(second, ref note);
-                string name = $"{WrapperPart(key)}To{WrapperPart(value)}Entry";
-                m_Current.Wrappers[name] = $"message {name} {{\n  {key} key = 1;\n  {value} value = 2;\n}}\n";
-                return name;
-            }
+                string note = null;
+                if (second == null)
+                {
+                    string inner = ElementType(first, ref note);
+                    string name = "ListOf" + WrapperPart(inner);
+                    return (name, $"message {name} {{\n  repeated {inner} items = 1;\n}}\n");
+                }
+                else
+                {
+                    string key = ElementType(first, ref note);
+                    string value = ProtoTypes.IsCollection(second, out Type item) ? "repeated " + ElementType(item, ref note) : ElementType(second, ref note);
+                    string name = $"{WrapperPart(key)}To{WrapperPart(value)}Entry";
+                    return (name, $"message {name} {{\n  {key} key = 1;\n  {value} value = 2;\n}}\n");
+                }
+            });
         }
 
         /***************************************************/
@@ -959,19 +1261,68 @@ namespace BH.Engine.Adapters.Protobuf.Objects
         // Wrapper message for System.Tuple: {1: Item1, 2: Item2, ...}.
         private string Tuple(Type type)
         {
-            List<string> fields = new List<string>();
-            List<string> parts = new List<string>();
-            Type[] arguments = type.GetGenericArguments();
-            for (int i = 0; i < arguments.Length; i++)
+            return HelperMessage(() =>
             {
-                string fieldType = FieldType(arguments[i], out _);
-                fields.Add($"  {fieldType} item{i + 1} = {i + 1};");
-                parts.Add(WrapperPart(fieldType));
+                List<string> fields = new List<string>();
+                List<string> parts = new List<string>();
+                Type[] arguments = type.GetGenericArguments();
+                for (int i = 0; i < arguments.Length; i++)
+                {
+                    string fieldType = FieldType(arguments[i], out _);
+                    fields.Add($"  {fieldType} item{i + 1} = {i + 1};");
+                    parts.Add(WrapperPart(fieldType));
+                }
+
+                string name = "TupleOf" + string.Join("And", parts);
+                return (name, $"message {name} {{\n{string.Join("\n", fields)}\n}}\n");
+            });
+        }
+
+        /***************************************************/
+
+        // Writes a helper message to a file of its own in the package of the definition being generated, and returns the reference to it.
+        // The name of the helper comes from the types it holds, and how they are referenced depends on the file it is written in,
+        // so it is generated twice: once in a scratch file for the name, and once in its own file.
+        private string HelperMessage(Func<(string Name, string Definition)> generate)
+        {
+            FileBuilder caller = m_Current;
+            Type owner = m_CurrentOwner;
+            PropertyInfo property = m_CurrentProperty;
+            string anyOf = m_CurrentAnyOf;
+
+            const string scratch = "scratch";
+            string name;
+            try
+            {
+                m_Current = new FileBuilder { Key = scratch, Module = caller.Module, PackageKey = caller.PackageKey, Package = caller.Package };
+                m_CurrentOwner = null; // No property resolutions are recorded for the scratch run.
+                m_CurrentProperty = null;
+                name = generate().Name;
+            }
+            finally
+            {
+                m_FileEdges.RemoveWhere(e => e.Item1 == scratch);
+                m_Current = caller;
+                m_CurrentOwner = owner;
+                m_CurrentProperty = property;
+                m_CurrentAnyOf = anyOf;
             }
 
-            string name = "TupleOf" + string.Join("And", parts);
-            m_Current.Wrappers[name] = $"message {name} {{\n{string.Join("\n", fields)}\n}}\n";
-            return name;
+            string unit = "H|" + m_CurrentUnitPackage + "|" + name;
+            FileBuilder file = FileOf(unit, m_CurrentUnitPackage, () => Snake(name));
+            // Generated again for every property using it, so the union resolutions of each property are recorded.
+            try
+            {
+                m_Current = file;
+                file.Assemblies.UnionWith(caller.Assemblies);
+                file.Wrappers[name] = generate().Definition;
+            }
+            finally
+            {
+                m_Current = caller;
+            }
+
+            return Reference(file, name);
         }
 
         /***************************************************/

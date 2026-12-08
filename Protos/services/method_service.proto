@@ -1,9 +1,13 @@
 // The gRPC service of the BHoM method server (BH.Adapter.Protobuf.MethodServer).
-// Written by hand: the messages it uses are generated from Protobuf_oM into bhom/protobuf.proto.
+// Written by hand: the messages it uses are generated from Protobuf_oM into bhom/adapters/protobuf/methods/, one file per message.
+// It is kept out of the generated bhom folder, which is cleared on every generation.
 syntax = "proto3";
-package bhom.protobuf;
+package bhom.adapters.protobuf.methods;
 
-import "bhom/protobuf.proto";
+import "bhom/adapters/protobuf/methods/methods_request.proto";
+import "bhom/adapters/protobuf/methods/methods_response.proto";
+import "bhom/adapters/protobuf/methods/run_method_request.proto";
+import "bhom/adapters/protobuf/methods/run_method_response.proto";
 
 // Lists and runs the BHoM methods loaded in the server process.
 service MethodService {

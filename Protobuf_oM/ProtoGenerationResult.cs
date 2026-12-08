@@ -36,7 +36,7 @@ namespace BH.oM.Adapters.Protobuf
         [Description("The generated .proto files, including options.proto declaring the custom options that link messages and fields to the C# types and properties.")]
         public virtual List<ProtoFile> Files { get; set; } = new List<ProtoFile>();
 
-        [Description("Properties typed as interfaces or abstract classes with implementations in other files, and how each was handled.")]
+        [Description("Properties typed as interfaces or abstract classes with implementations in other assemblies, and how each was handled.")]
         public virtual List<PropertyResolution> Resolutions { get; set; } = new List<PropertyResolution>();
 
         [Description("Import cycles between the generated files, each given as the list of file paths involved. Empty when the files can be compiled.")]

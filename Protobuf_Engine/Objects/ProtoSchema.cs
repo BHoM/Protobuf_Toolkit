@@ -42,12 +42,14 @@ namespace BH.Engine.Adapters.Protobuf.Objects
         // live in one options message, so the same single number is used for all three kinds and new options never need a new number.
         public const int InfoOption = 50000;
 
-        // Field numbers inside the options messages MessageInfo, FieldInfo and EnumInfo.
+        // Field numbers inside the options messages MessageInfo, FieldInfo, EnumInfo and EnumValueInfo.
         public const int CSharpTypeNumber = 1;      // MessageInfo.csharp_type
         public const int ReservedMemberNumber = 2;  // MessageInfo.reserved_member
         public const int PropertyNumber = 1;        // FieldInfo.property
         public const int AnyOfNumber = 2;           // FieldInfo.any_of
         public const int CSharpEnumNumber = 1;      // EnumInfo.csharp_enum
+        public const int DisplayTextNumber = 1;     // EnumValueInfo.display_text
+        public const int BHoMVersionNumber = 1;     // SchemaInfo.bhom_version
 
         // The option values are messages without generated C# classes. They are read as raw bytes, as a message and bytes share the
         // length-delimited wire type, and collected as a repeated field because protoc may write one message option as several chunks.

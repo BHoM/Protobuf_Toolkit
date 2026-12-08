@@ -74,7 +74,7 @@ namespace BH.Engine.Adapters.Protobuf
             ProtoGenerationResult result = new ProtoGenerator(inScope, config, existingNumbers).Generate();
 
             foreach (List<string> cycle in result.ImportCycles)
-                Base.Compute.RecordError($"The generated files import each other in a cycle and cannot be compiled: {string.Join(", ", cycle)}. Add them to a shared ProtoFileGroup.");
+                Base.Compute.RecordError($"The generated files import each other in a cycle and cannot be compiled: {string.Join(", ", cycle)}. Types referencing each other are expected to share a file: please report this.");
 
             return result;
         }

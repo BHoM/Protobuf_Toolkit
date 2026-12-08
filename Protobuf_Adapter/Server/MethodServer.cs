@@ -32,7 +32,7 @@ using Grpc.Core;
 namespace BH.Adapter.Protobuf
 {
     [Description("A gRPC server that lists and runs the BHoM methods loaded in this process, for clients in other runtimes such as Rust or C++. \n" +
-        "It serves the bhom.protobuf.MethodService of Protos/services/method_service.proto, over HTTP/2 without TLS. \n" +
+        "It serves the bhom.adapters.protobuf.methods.MethodService of Protos/services/method_service.proto, over HTTP/2 without TLS. \n" +
         "Messages are written and read with the installed protobuf schemas, so BHoM objects passed as inputs or outputs must have a protobuf definition.")]
     public class MethodServer : IDisposable
     {
@@ -41,7 +41,7 @@ namespace BH.Adapter.Protobuf
         /***************************************************/
 
         [Description("Full name of the gRPC service, as in method_service.proto.")]
-        public const string ServiceName = "bhom.protobuf.MethodService";
+        public const string ServiceName = "bhom.adapters.protobuf.methods.MethodService";
 
         [Description("Port used when none is given.")]
         public const int DefaultPort = 50051;

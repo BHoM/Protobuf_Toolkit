@@ -33,7 +33,7 @@ namespace BH.oM.Adapters.Protobuf
         /**** Properties                                ****/
         /***************************************************/
 
-        [Description("Path of the file relative to the root of the proto folder, for example bhom/structure.proto. This is also the path used to import the file.")]
+        [Description("Path of the file relative to the root of the proto folder, for example bhom/structure/elements.proto. This is also the path used to import the file.")]
         public virtual string Path { get; set; } = "";
 
         [Description("Protocol Buffers package of the file, for example bhom.structure.")]

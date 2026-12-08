@@ -25,7 +25,7 @@ using BH.oM.Base;
 
 namespace BH.oM.Adapters.Protobuf
 {
-    [Description("Records how a property typed as an interface or abstract class, with implementations in other files, was handled during generation.")]
+    [Description("Records how a property typed as an interface or abstract class, with implementations in other assemblies, was handled during generation.")]
     public class PropertyResolution : IObject
     {
         /***************************************************/

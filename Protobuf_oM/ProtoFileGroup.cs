@@ -26,14 +26,14 @@ using BH.oM.Base;
 
 namespace BH.oM.Adapters.Protobuf
 {
-    [Description("A set of assemblies and/or namespaces whose types are written to one shared .proto file.")]
+    [Description("A set of assemblies and/or namespaces whose types are in one shared package.")]
     public class ProtoFileGroup : IObject
     {
         /***************************************************/
         /**** Properties                                ****/
         /***************************************************/
 
-        [Description("Name of the group. Used as the file name and the last part of the package name, for example disciplines gives bhom/disciplines.proto.")]
+        [Description("Name of the group. Used as the last part of the package name and the folder, for example disciplines gives package bhom.disciplines in bhom/disciplines.")]
         public virtual string Name { get; set; } = "";
 
         [Description("Names of the assemblies whose types belong to this group, for example Structure_oM.")]
