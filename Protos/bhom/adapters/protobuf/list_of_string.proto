@@ -4,8 +4,6 @@
 syntax = "proto3";
 package bhom.adapters.protobuf;
 
-import "bhom/options.proto";
-
 // ---- Helper wrappers (protobuf cannot nest 'repeated' directly) ----
 
 message ListOfString {
