@@ -34,6 +34,13 @@ message ProtoConfig {
   // Full names of interfaces or abstract classes that are always exchanged as the typed union of their own file, for example BH.oM.Geometry.IGeometry.
   // Implementations in other assemblies have no slot and are not exchanged.
   repeated string closed_union_types = 17 [(.bhom.field_info).property = "ClosedUnionTypes"];
+  // Full names of types that are not generated, for example BH.oM.Data.Collections.Table.
+  // Properties using them are not exchanged and their field numbers are reserved; unions leave them out and reserve their slots.
+  // Exceptions and attributes are never generated, whatever this says.
+  repeated string excluded_types = 19 [(.bhom.field_info).property = "ExcludedTypes"];
+  // Namespaces whose types, including those of their sub-namespaces, are not generated, for example BH.oM.Programming.
+  // Handled as if each of their types were in ExcludedTypes.
+  repeated string excluded_namespaces = 20 [(.bhom.field_info).property = "ExcludedNamespaces"];
   // If true, a property typed as an interface whose implementations live in the file of the property owner and its dependencies gets a union defined in the owner's file, rather than falling back to google.protobuf.Any.
   bool consumer_side_unions = 18 [(.bhom.field_info).property = "ConsumerSideUnions"];
 }

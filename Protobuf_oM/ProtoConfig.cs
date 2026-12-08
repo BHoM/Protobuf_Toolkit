@@ -65,6 +65,15 @@ namespace BH.oM.Adapters.Protobuf
             "Implementations in other assemblies have no slot and are not exchanged.")]
         public virtual List<string> ClosedUnionTypes { get; set; } = new List<string>();
 
+        [Description("Full names of types that are not generated, for example BH.oM.Data.Collections.Table. \n" +
+            "Properties using them are not exchanged and their field numbers are reserved; unions leave them out and reserve their slots. \n" +
+            "Exceptions and attributes are never generated, whatever this says.")]
+        public virtual List<string> ExcludedTypes { get; set; } = new List<string>();
+
+        [Description("Namespaces whose types, including those of their sub-namespaces, are not generated, for example BH.oM.Programming. \n" +
+            "Handled as if each of their types were in ExcludedTypes.")]
+        public virtual List<string> ExcludedNamespaces { get; set; } = new List<string>();
+
         [Description("If true, a property typed as an interface whose implementations live in the file of the property owner and its dependencies gets a union defined in the owner's file, rather than falling back to google.protobuf.Any.")]
         public virtual bool ConsumerSideUnions { get; set; } = true;
 

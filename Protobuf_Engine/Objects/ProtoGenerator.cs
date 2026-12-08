@@ -108,7 +108,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
                     m_Registry[kvp.Key] = new Dictionary<string, int>(kvp.Value);
 
             m_AllTypes = assemblies.SelectMany(SafeTypes)
-                .Where(t => ProtoTypes.IsOmType(t) && !t.ContainsGenericParameters)
+                .Where(t => ProtoTypes.IsOmType(t) && !t.ContainsGenericParameters && !IsExcluded(t))
                 .ToList();
 
             FindClashingNames();
@@ -743,6 +743,40 @@ namespace BH.Engine.Adapters.Protobuf.Objects
 
         /***************************************************/
 
+        // Readable C# name of a type, e.g. Func<String, Object, Boolean>, for comments.
+        private static string CSharpName(Type type)
+        {
+            if (!type.IsGenericType)
+                return type.Name;
+
+            return type.Name.Split('`')[0] + "<" + string.Join(", ", type.GetGenericArguments().Select(CSharpName)) + ">";
+        }
+
+        /***************************************************/
+
+        // Types that are never generated: C# attributes and exceptions, which are a C# concern rather than data, and the types and
+        // namespaces (with their sub-namespaces) in ProtoConfig.ExcludedTypes and ExcludedNamespaces. A closed generic is excluded
+        // when its definition or one of its arguments is.
+        private bool IsExcluded(Type type)
+        {
+            if (type == null)
+                return false;
+
+            if (typeof(Attribute).IsAssignableFrom(type) || typeof(Exception).IsAssignableFrom(type))
+                return true;
+
+            if (type.IsConstructedGenericType)
+                return IsExcluded(type.GetGenericTypeDefinition()) || type.GetGenericArguments().Any(IsExcluded);
+
+            if (m_Config.ExcludedTypes != null && m_Config.ExcludedTypes.Contains(type.FullName))
+                return true;
+
+            string ns = type.Namespace ?? "";
+            return m_Config.ExcludedNamespaces != null && m_Config.ExcludedNamespaces.Any(n => ns == n || ns.StartsWith(n + ".", StringComparison.Ordinal));
+        }
+
+        /***************************************************/
+
         // Interfaces always exchanged as google.protobuf.Any, e.g. IFragment.
         private bool IsOpenUnion(Type type)
         {
@@ -929,6 +963,9 @@ namespace BH.Engine.Adapters.Protobuf.Objects
                 catch (SkipPropertyException skip)
                 {
                     string reason = typeof(Attribute).IsAssignableFrom(skip.UnionType) ? $"{skip.UnionType.Name} is a C# attribute type"
+                        : typeof(Exception).IsAssignableFrom(skip.UnionType) ? $"{skip.UnionType.Name} is a C# exception type"
+                        : IsExcluded(skip.UnionType) ? $"{skip.UnionType.Name} is excluded in ProtoConfig"
+                        : typeof(Delegate).IsAssignableFrom(skip.UnionType) ? $"{CSharpName(skip.UnionType)} is a C# delegate"
                         : !ProtoTypes.IsOmType(skip.UnionType) ? $"{skip.UnionType.FullName} has no protobuf equivalent"
                         : $"{skip.UnionType.Name} is implemented in other files";
                     Reserve(sb, new[] { new KeyValuePair<string, int>(property.Name, number) }, $"{property.Name} is not exchanged: {reason}.");
@@ -1158,7 +1195,8 @@ namespace BH.Engine.Adapters.Protobuf.Objects
             }
             if (ProtoTypes.IsTuple(type)) return Tuple(type);
 
-            if (typeof(Attribute).IsAssignableFrom(type))
+            // Attributes, exceptions, and the types and namespaces excluded in the config.
+            if (IsExcluded(type))
                 throw new SkipPropertyException(type);
 
             if (type.IsEnum && !ProtoTypes.IsOmType(type))
@@ -1251,7 +1289,10 @@ namespace BH.Engine.Adapters.Protobuf.Objects
                 else
                 {
                     string key = ElementType(first, ref note);
-                    string value = ProtoTypes.IsCollection(second, out Type item) ? "repeated " + ElementType(item, ref note) : ElementType(second, ref note);
+                    // A collection value is repeated, and a collection of collections, e.g. double[,], a list of ListOf<item> rows.
+                    string value = !ProtoTypes.IsCollection(second, out Type item) ? ElementType(second, ref note)
+                        : ProtoTypes.IsCollection(item, out Type inner) ? "repeated " + Wrapper(inner, null)
+                        : "repeated " + ElementType(item, ref note);
                     string name = $"{WrapperPart(key)}To{WrapperPart(value)}Entry";
                     return (name, $"message {name} {{\n  {key} key = 1;\n  {value} value = 2;\n}}\n");
                 }
@@ -1331,8 +1372,10 @@ namespace BH.Engine.Adapters.Protobuf.Objects
 
         private static string WrapperPart(string protoType)
         {
-            string last = protoType.Replace("repeated ", "ListOf").Split('.').Last();
-            return string.Concat(last.Split('_').Select(s => s.Length > 0 ? char.ToUpper(s[0]) + s.Substring(1) : s));
+            // The last part of the type name, e.g. Point for .bhom.geometry.Point, and ListOfPoint for repeated .bhom.geometry.Point.
+            bool repeated = protoType.StartsWith("repeated ");
+            string last = protoType.Substring(repeated ? "repeated ".Length : 0).Split('.').Last();
+            return (repeated ? "ListOf" : "") + string.Concat(last.Split('_').Select(s => s.Length > 0 ? char.ToUpper(s[0]) + s.Substring(1) : s));
         }
 
         /***************************************************/
