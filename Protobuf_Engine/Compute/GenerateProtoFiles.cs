@@ -38,7 +38,8 @@ namespace BH.Engine.Adapters.Protobuf
 
         [Description("Generates Protocol Buffers (.proto) definitions for the oM types in the given assemblies. \n" +
             "Messages and fields carry custom options naming the C# types and properties they represent. \n" +
-            "Field numbers are taken from the previous schema where available, so regenerating never changes or reuses a number that has already been published.")]
+            "Field numbers are taken from the previous schema where available, so regenerating never changes or reuses a number that has already been published. \n" +
+            "Types, namespaces and properties renamed in the BHoM versioning upgrades keep the numbers of their old names.")]
         [Input("assemblies", "The oM assemblies to generate definitions for. Implementations of interfaces are only searched for in these assemblies.")]
         [Input("config", "Settings controlling the scope and the split into files. Uses the default settings if null.")]
         [Input("existingSchemaFile", "Path of the compiled descriptor set (.protoset) of the previous generation, holding the field numbers to keep. Leave empty for a first generation.")]
@@ -60,6 +61,7 @@ namespace BH.Engine.Adapters.Protobuf
             }
 
             Dictionary<string, Dictionary<string, int>> existingNumbers = null;
+            List<string> renames = new List<string>();
             if (!string.IsNullOrWhiteSpace(existingSchemaFile))
             {
                 ProtoSchema existing = ProtoSchema.ReadFile(existingSchemaFile);
@@ -69,9 +71,11 @@ namespace BH.Engine.Adapters.Protobuf
                     return null;
                 }
                 existingNumbers = existing.FieldNumberRegistry();
+                renames = ProtoRenames.Apply(existingNumbers, existing.BHoMVersion);
             }
 
             ProtoGenerationResult result = new ProtoGenerator(inScope, config, existingNumbers).Generate();
+            result.Renames = renames;
 
             foreach (List<string> cycle in result.ImportCycles)
                 Base.Compute.RecordError($"The generated files import each other in a cycle and cannot be compiled: {string.Join(", ", cycle)}. Types referencing each other are expected to share a file: please report this.");

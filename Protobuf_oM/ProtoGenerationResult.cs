@@ -42,6 +42,9 @@ namespace BH.oM.Adapters.Protobuf
         [Description("Import cycles between the generated files, each given as the list of file paths involved. Empty when the files can be compiled.")]
         public virtual List<List<string>> ImportCycles { get; set; } = new List<List<string>>();
 
+        [Description("Types, namespaces and properties renamed in the BHoM versioning upgrades whose field numbers were carried over from their old names, each given as \"old -> new\".")]
+        public virtual List<string> Renames { get; set; } = new List<string>();
+
         /***************************************************/
     }
 }

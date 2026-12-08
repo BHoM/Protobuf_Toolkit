@@ -66,6 +66,10 @@ namespace BH.Engine.Adapters.Protobuf.Objects
         public static readonly RepeatedExtension<EnumOptions, ByteString> EnumInfo =
             new RepeatedExtension<EnumOptions, ByteString>(InfoOption, FieldCodec.ForBytes(WireFormat.MakeTag(InfoOption, WireFormat.WireType.LengthDelimited)));
 
+        // option (.bhom.schema_info).bhom_version = "10.0"; set in options.proto.
+        public static readonly RepeatedExtension<Google.Protobuf.Reflection.FileOptions, ByteString> SchemaInfo =
+            new RepeatedExtension<Google.Protobuf.Reflection.FileOptions, ByteString>(InfoOption, FieldCodec.ForBytes(WireFormat.MakeTag(InfoOption, WireFormat.WireType.LengthDelimited)));
+
         public const string AnyMessageName = "google.protobuf.Any";
 
         /***************************************************/
@@ -73,6 +77,9 @@ namespace BH.Engine.Adapters.Protobuf.Objects
         /***************************************************/
 
         public string FilePath { get; private set; } = "";
+
+        // Version of the BHoM the schema was generated from, as major.minor, or empty for schemas generated before it was recorded.
+        public string BHoMVersion { get; private set; } = "";
 
         // All messages of the bhom files, by protobuf full name (package.Message).
         public Dictionary<string, MessageDescriptor> MessagesByName { get; } = new Dictionary<string, MessageDescriptor>();
@@ -87,7 +94,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
         public static ProtoSchema FromBytes(byte[] bytes, string filePath = "")
         {
             FileDescriptorSet set = FileDescriptorSet.Parser.ParseFrom(bytes);
-            ExtensionRegistry registry = new ExtensionRegistry { MessageInfo, FieldInfo, EnumInfo };
+            ExtensionRegistry registry = new ExtensionRegistry { MessageInfo, FieldInfo, EnumInfo, SchemaInfo };
 
             // protoc writes the files in dependency order, which is the order BuildFromByteStrings needs.
             IReadOnlyList<FileDescriptor> files = FileDescriptor.BuildFromByteStrings(set.File.Select(f => f.ToByteString()), registry);
@@ -98,6 +105,10 @@ namespace BH.Engine.Adapters.Protobuf.Objects
             };
             foreach (FileDescriptor file in files.Where(f => !f.Name.StartsWith("google/")))
             {
+                string version = InfoStrings(file.GetOptions()?.GetExtension(SchemaInfo), BHoMVersionNumber).LastOrDefault();
+                if (!string.IsNullOrEmpty(version))
+                    schema.BHoMVersion = version;
+
                 foreach (MessageDescriptor message in file.MessageTypes)
                 {
                     schema.MessagesByName[message.FullName] = message;
