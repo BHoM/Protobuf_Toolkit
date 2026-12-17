@@ -50,14 +50,13 @@ namespace BH.Engine.Adapters.Protobuf.Objects
             if (registry == null || registry.Count == 0)
                 return applied;
 
-            Dictionary<string, Type> current = LoadedTypes();
             foreach (string version in UpgradeVersions(fromVersion))
             {
                 Converter converter = BH.Engine.Versioning.Query.Converter(version);
                 if (converter == null || (converter.ToNewType.Count == 0 && converter.ToNewProperty.Count == 0))
                     continue;
 
-                ApplyVersion(registry, converter, current, applied);
+                ApplyVersion(registry, converter, applied);
             }
 
             return applied.Distinct().ToList();
@@ -67,7 +66,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
         /**** Private Methods                           ****/
         /***************************************************/
 
-        private static void ApplyVersion(Dictionary<string, Dictionary<string, int>> registry, Converter converter, Dictionary<string, Type> current, List<string> applied)
+        private static void ApplyVersion(Dictionary<string, Dictionary<string, int>> registry, Converter converter, List<string> applied)
         {
             foreach (string owner in registry.Keys.ToList())
             {
@@ -76,7 +75,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
                 // Members: implementation types of unions, property names otherwise.
                 foreach (string member in numbers.Keys.ToList())
                 {
-                    string renamed = member.Contains('.') ? RenameTypes(member, converter, current) : RenameProperty(owner, member, converter, current);
+                    string renamed = member.Contains('.') ? RenameTypes(member, converter) : RenameProperty(owner, member, converter);
                     if (renamed == member || numbers.ContainsKey(renamed))
                         continue;
 
@@ -85,7 +84,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
                     applied.Add(member.Contains('.') ? $"{member} -> {renamed}" : $"{owner}.{member} -> {renamed}");
                 }
 
-                string newOwner = RenameTypes(owner, converter, current);
+                string newOwner = RenameTypes(owner, converter);
                 if (newOwner == owner)
                     continue;
 
@@ -113,16 +112,16 @@ namespace BH.Engine.Adapters.Protobuf.Objects
         /***************************************************/
 
         // Renames every full type name in a name, including the arguments of generic type names.
-        private static string RenameTypes(string name, Converter converter, Dictionary<string, Type> current)
+        private static string RenameTypes(string name, Converter converter)
         {
-            return m_FullName.Replace(name, m => RenameType(m.Value, converter, current));
+            return m_FullName.Replace(name, m => RenameType(m.Value, converter));
         }
 
         /***************************************************/
 
-        private static string RenameType(string name, Converter converter, Dictionary<string, Type> current)
+        private static string RenameType(string name, Converter converter)
         {
-            if (current.ContainsKey(name))
+            if (BH.Engine.Base.Create.Type(name, true, true) != null)
                 return name;
 
             if (converter.ToNewType.TryGetValue(name, out string renamed) && !string.IsNullOrEmpty(renamed))
@@ -138,11 +137,11 @@ namespace BH.Engine.Adapters.Protobuf.Objects
 
         /***************************************************/
 
-        private static string RenameProperty(string owner, string property, Converter converter, Dictionary<string, Type> current)
+        private static string RenameProperty(string owner, string property, Converter converter)
         {
             // The upgrades name the property by its type before or after the type itself was renamed.
-            string newOwner = RenameTypes(owner, converter, current);
-            if (current.TryGetValue(newOwner, out Type type) && type.GetProperty(property) != null)
+            string newOwner = RenameTypes(owner, converter);
+            if (BH.Engine.Base.Create.Type(newOwner, true, true)?.GetProperty(property) != null)
                 return property;
 
             foreach (string name in new[] { owner, newOwner }.Distinct())
@@ -176,33 +175,6 @@ namespace BH.Engine.Adapters.Protobuf.Objects
                 .OrderBy(v => v)
                 .Select(v => $"{v.Major}.{v.Minor}")
                 .ToList();
-        }
-
-        /***************************************************/
-
-        private static Dictionary<string, Type> LoadedTypes()
-        {
-            Dictionary<string, Type> types = new Dictionary<string, Type>();
-            foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies().Where(a => !a.IsDynamic))
-            {
-                Type[] defined;
-                try
-                {
-                    defined = assembly.GetTypes();
-                }
-                catch (ReflectionTypeLoadException e)
-                {
-                    defined = e.Types.Where(t => t != null).ToArray();
-                }
-                catch
-                {
-                    continue;
-                }
-
-                foreach (Type type in defined.Where(t => t.FullName != null))
-                    types[type.FullName] = type;
-            }
-            return types;
         }
 
         /***************************************************/

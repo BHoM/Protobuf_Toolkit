@@ -45,19 +45,6 @@ namespace BH.Engine.Adapters.Protobuf
 
         /***************************************************/
 
-        [Description("Returns the paths of the compiled protobuf schemas (.protoset descriptor sets) installed in the BHoM resources folder.")]
-        [Output("files", "The installed schema files.")]
-        public static List<string> InstalledSchemaFiles()
-        {
-            string folder = SchemaFolder();
-            if (!Directory.Exists(folder))
-                return new List<string>();
-
-            return Directory.GetFiles(folder, "*.protoset").OrderBy(f => f, StringComparer.Ordinal).ToList();
-        }
-
-        /***************************************************/
-
         [Description("Checks whether a type has a protobuf definition, and can therefore be converted to and from protobuf.")]
         [Input("type", "The C# type to check.")]
         [Input("schemaFile", "Path of a compiled descriptor set (.protoset). If empty, the installed schemas are checked.")]
@@ -65,39 +52,6 @@ namespace BH.Engine.Adapters.Protobuf
         public static bool IsInSchema(this Type type, string schemaFile = "")
         {
             return type != null && ProtoSchema.Find(type, schemaFile, true) != null;
-        }
-
-        /***************************************************/
-
-        [Description("Returns the protobuf message name of a type, e.g. bhom.disciplines.Bar for BH.oM.Structure.Elements.Bar.")]
-        [Input("type", "The C# type to get the message name of.")]
-        [Input("schemaFile", "Path of a compiled descriptor set (.protoset). If empty, the installed schemas are used.")]
-        [Output("name", "The full name of the protobuf message, or an empty string if the type has no protobuf definition.")]
-        public static string ProtoMessageName(this Type type, string schemaFile = "")
-        {
-            if (type == null)
-                return "";
-
-            return ProtoSchema.Find(type, schemaFile, true)?.MessageOf(type)?.FullName ?? "";
-        }
-
-        /***************************************************/
-
-        [Description("Returns the properties of a type that are not part of its protobuf message, for example properties typed as interfaces implemented in other files, or as .NET types without a protobuf equivalent.")]
-        [Input("type", "The C# type to check.")]
-        [Input("schemaFile", "Path of a compiled descriptor set (.protoset). If empty, the installed schemas are used.")]
-        [Output("properties", "Names of the properties that are not exchanged.")]
-        public static List<string> NotExchangedProperties(this Type type, string schemaFile = "")
-        {
-            if (type == null)
-                return new List<string>();
-
-            ProtoSchema schema = ProtoSchema.Find(type, schemaFile);
-            if (schema == null)
-                return new List<string>();
-
-            Dictionary<string, Google.Protobuf.Reflection.FieldDescriptor> fields = schema.PropertyFields(schema.MessageOf(type));
-            return ProtoTypes.PropertiesByName(type).Keys.Where(p => !fields.ContainsKey(p)).ToList();
         }
 
         /***************************************************/

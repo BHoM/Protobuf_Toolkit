@@ -24,11 +24,13 @@ using System;
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
 using Google.Protobuf;
+using BH.oM.Adapters.Protobuf;
 using Google.Protobuf.Reflection;
 
 namespace BH.Engine.Adapters.Protobuf.Objects
@@ -68,7 +70,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
         public static byte[] EncodeAny(IMessagePlan plan, object obj)
         {
             WriteContext context = new WriteContext();
-            string url = ProtoTypes.TypeUrlPrefix + plan.Message.FullName;
+            string url = Constants.TypeUrlPrefix + plan.Message.FullName;
             int inner = plan.SizeObject(obj, context);
             int size = AnyEnvelopeSize(url, inner);
 
@@ -183,46 +185,46 @@ namespace BH.Engine.Adapters.Protobuf.Objects
                 return New(typeof(NullableCodec<>).MakeGenericType(nullable), inner);
             }
 
-            if (ProtoTypes.IsTwoDimensionalArray(type))
+            if (Query.IsTwoDimensionalArray(type))
             {
-                FieldDescriptor items = field.MessageType.FindFieldByNumber(1);
+                FieldDescriptor items = field.MessageType.FindFieldByNumber(Constants.ItemsFieldNumber);
                 Type rowType = type.GetElementType().MakeArrayType();
                 return New(typeof(TwoDimensionalArrayCodec<>).MakeGenericType(type), field.FieldNumber, type.GetElementType(), CreateCodec(rowType, items, true, schema));
             }
 
-            if (ProtoTypes.IsDictionary(type, out Type keyType, out Type valueType))
+            if (Query.IsDictionary(type, out Type keyType, out Type valueType))
             {
                 // Both map<,> entries and the key/value wrapper messages are messages {1: key, 2: value}.
-                ICodec keyCodec = CreateCodec(keyType, field.MessageType.FindFieldByNumber(1), true, schema);
-                ICodec valueCodec = CreateCodec(valueType, field.MessageType.FindFieldByNumber(2), true, schema);
+                ICodec keyCodec = CreateCodec(keyType, field.MessageType.FindFieldByNumber(Constants.KeyFieldNumber), true, schema);
+                ICodec valueCodec = CreateCodec(valueType, field.MessageType.FindFieldByNumber(Constants.ValueFieldNumber), true, schema);
                 return New(typeof(MapCodec<,,>).MakeGenericType(type, keyType, valueType), field.FieldNumber, keyCodec, valueCodec);
             }
 
             // Includes FragmentSet: a collection of IFragment, each a google.protobuf.Any (or a union).
-            if (ProtoTypes.IsCollection(type, out Type itemType))
+            if (Query.IsCollection(type, out Type itemType))
             {
-                if (ProtoTypes.IsCollection(itemType, out _))
+                if (Query.IsCollection(itemType, out _))
                 {
                     // Nested collection: each inner collection wrapped in a message { repeated items = 1; }.
-                    ICodec itemsCodec = CreateCodec(itemType, field.MessageType.FindFieldByNumber(1), true, schema);
+                    ICodec itemsCodec = CreateCodec(itemType, field.MessageType.FindFieldByNumber(Constants.ItemsFieldNumber), true, schema);
                     return New(typeof(NestedRepeatedCodec<,>).MakeGenericType(type, itemType), field.FieldNumber, itemsCodec);
                 }
 
                 // proto3 packs repeated numbers, bools and enums: one field holding all the values without their tags.
                 ICodec item = CreateCodec(itemType, field, true, schema);
-                if (ProtoTypes.IsPacked(field) && typeof(IPackableCodec<>).MakeGenericType(itemType).IsInstanceOfType(item))
+                if (Query.IsPacked(field) && typeof(IPackableCodec<>).MakeGenericType(itemType).IsInstanceOfType(item))
                     return New(typeof(PackedRepeatedCodec<,>).MakeGenericType(type, itemType), field.FieldNumber, item);
 
                 return New(typeof(RepeatedCodec<,>).MakeGenericType(type, itemType), item);
             }
 
-            if (ProtoTypes.IsAnyValue(type))
+            if (Query.IsAnyValue(type))
                 return New(typeof(AnyCodec<>).MakeGenericType(type), field.FieldNumber, schema);
 
-            if (ProtoTypes.IsTuple(type))
+            if (Query.IsTuple(type))
             {
                 Type[] itemTypes = type.GetGenericArguments();
-                List<ICodec> itemCodecs = itemTypes.Select((t, i) => CreateCodec(t, field.MessageType.FindFieldByNumber(i + 1), true, schema)).ToList();
+                List<ICodec> itemCodecs = itemTypes.Select((t, i) => CreateCodec(t, field.MessageType.FindFieldByNumber(Constants.FirstTupleItemNumber + i), true, schema)).ToList();
                 return New(typeof(TupleCodec<>).MakeGenericType(type), field.FieldNumber, itemCodecs);
             }
 
@@ -245,11 +247,13 @@ namespace BH.Engine.Adapters.Protobuf.Objects
         /***************************************************/
 
         // Values with a fixed encoding that does not depend on the schema. Null for messages.
+        // Each type is written with the protobuf type the generator declares its fields with (Query.ProtoScalarType), checked by the tests.
         private static ICodec ScalarCodec(Type type, int number, bool force)
         {
             if (type == typeof(string)) return new StringCodec(number, force);
             if (type == typeof(Guid)) return new TextCodec<Guid>(number, g => g.ToString());
             if (type == typeof(char)) return new TextCodec<char>(number, c => c.ToString());
+            if (type == typeof(Type)) return new TextCodec<Type>(number, t => t.FullName);
             if (type == typeof(double)) return new DoubleCodec(number, force);
             if (type == typeof(decimal)) return new ConvertCodec<decimal, double>(m => (double)m, new DoubleCodec(number, force));
             if (type == typeof(float)) return new FloatCodec(number, force);
@@ -265,21 +269,13 @@ namespace BH.Engine.Adapters.Protobuf.Objects
             if (type == typeof(DateTime)) return new BlobCodec<DateTime>(number, EncodeTimestamp);
             if (type == typeof(DateTimeOffset)) return new BlobCodec<DateTimeOffset>(number, d => EncodeTimestamp(d.UtcDateTime));
             if (type == typeof(TimeSpan)) return new BlobCodec<TimeSpan>(number, EncodeDuration);
-            if (typeof(Type).IsAssignableFrom(type))
-            {
-                Delegate fullName = Compile(type, typeof(string), p => Expression.Property(Expression.Convert(p, typeof(Type)), nameof(Type.FullName)));
-                return New(typeof(TextCodec<>).MakeGenericType(type), number, fullName);
-            }
 
-            if (type.FullName == "System.Drawing.Color")
-            {
-                Delegate argb = Compile(type, typeof(uint), p => Expression.Convert(Expression.Call(p, type.GetMethod("ToArgb")), typeof(uint)));
-                return New(typeof(ConvertCodec<,>).MakeGenericType(type, typeof(uint)), argb, new Fixed32Codec(number, true));
-            }
+            // ARGB. Always written: the reader has no protobuf default for a colour and keeps the C# one, e.g. a property initialiser.
+            if (type == typeof(Color)) return new ConvertCodec<Color, uint>(c => (uint)c.ToArgb(), new Fixed32Codec(number, true));
 
             if (type.IsEnum)
             {
-                if (ProtoTypes.IsOmType(type))
+                if (type.IsProtoEnum())
                 {
                     Delegate toNumber = Compile(type, typeof(int), p => Expression.Convert(p, typeof(int)));
                     return New(typeof(ConvertCodec<,>).MakeGenericType(type, typeof(int)), toNumber, new Int32Codec(number, force));
@@ -364,7 +360,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
             return Encode(output =>
             {
                 output.WriteTag(1, WireFormat.WireType.LengthDelimited);
-                output.WriteString(ProtoTypes.TypeUrlPrefix + typeName);
+                output.WriteString(Constants.TypeUrlPrefix + typeName);
                 // An empty value, e.g. an empty Struct, is left out as the proto3 default, as Google's Any.Pack does.
                 if (content.Length > 0)
                     WriteBytes(output, 2, content);

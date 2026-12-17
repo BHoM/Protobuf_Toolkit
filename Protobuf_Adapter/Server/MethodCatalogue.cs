@@ -296,7 +296,7 @@ namespace BH.Adapter.Protobuf
                     return new List<string> { wrapper };
 
                 if (t == typeof(object) || t == typeof(IObject) || t == typeof(IBHoMObject))
-                    return new List<string> { AnyName };
+                    return new List<string> { oM.Adapters.Protobuf.Constants.AnyMessageName };
 
                 if (IsCollectionOrDictionary(t))
                     return new List<string>();
@@ -310,7 +310,7 @@ namespace BH.Adapter.Protobuf
                     .OrderBy(n => n, StringComparer.Ordinal)
                     .ToList();
 
-                return messages.Count > MaxListedTypes ? new List<string> { AnyName } : messages;
+                return messages.Count > MaxListedTypes ? new List<string> { oM.Adapters.Protobuf.Constants.AnyMessageName } : messages;
             });
         }
 
@@ -436,8 +436,6 @@ namespace BH.Adapter.Protobuf
         /***************************************************/
         /**** Private Fields                            ****/
         /***************************************************/
-
-        private const string AnyName = "google.protobuf.Any";
 
         // More implementations than this are listed as google.protobuf.Any: any message is accepted.
         private const int MaxListedTypes = 50;

@@ -24,6 +24,7 @@ using System;
 using System.Collections.Concurrent;
 using System.ComponentModel;
 using Google.Protobuf;
+using BH.oM.Adapters.Protobuf;
 using Google.Protobuf.Reflection;
 
 namespace BH.Engine.Adapters.Protobuf.Objects
@@ -39,7 +40,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
         {
             m_Union = union;
             m_Schema = schema;
-            FieldDescriptor other = union.FindFieldByNumber(ProtoTypes.OtherFieldNumber);
+            FieldDescriptor other = union.FindFieldByNumber(Constants.OtherFieldNumber);
             if (other != null)
                 m_Other = new AnyCodec<object>(other.FieldNumber, schema);
         }

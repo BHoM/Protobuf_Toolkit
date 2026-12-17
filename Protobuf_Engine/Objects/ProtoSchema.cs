@@ -26,6 +26,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
+using BH.oM.Adapters.Protobuf;
 using Google.Protobuf;
 using Google.Protobuf.Reflection;
 
@@ -70,7 +71,6 @@ namespace BH.Engine.Adapters.Protobuf.Objects
         public static readonly RepeatedExtension<Google.Protobuf.Reflection.FileOptions, ByteString> SchemaInfo =
             new RepeatedExtension<Google.Protobuf.Reflection.FileOptions, ByteString>(InfoOption, FieldCodec.ForBytes(WireFormat.MakeTag(InfoOption, WireFormat.WireType.LengthDelimited)));
 
-        public const string AnyMessageName = "google.protobuf.Any";
 
         /***************************************************/
         /**** Properties                                ****/
@@ -351,14 +351,14 @@ namespace BH.Engine.Adapters.Protobuf.Objects
         // Unions generated from interfaces and abstract classes hold all their fields in a oneof called 'value'.
         public static bool IsUnion(MessageDescriptor message)
         {
-            return message.Oneofs.Any(o => !o.IsSynthetic && o.Name == "value");
+            return message.Oneofs.Any(o => !o.IsSynthetic && o.Name == Constants.UnionOneofName);
         }
 
         /***************************************************/
 
         public static bool IsAny(MessageDescriptor message)
         {
-            return message?.FullName == AnyMessageName;
+            return message?.FullName == Constants.AnyMessageName;
         }
 
         /***************************************************/
@@ -380,7 +380,11 @@ namespace BH.Engine.Adapters.Protobuf.Objects
 
         public Type TypeOf(MessageDescriptor message)
         {
-            return m_Types.GetOrAdd(message, m => ProtoTypes.ResolveType(CSharpTypeOf(m)));
+            return m_Types.GetOrAdd(message, m =>
+            {
+                string name = CSharpTypeOf(m);
+                return string.IsNullOrEmpty(name) ? null : BH.Engine.Base.Create.Type(name, true, true);
+            });
         }
 
         /***************************************************/
@@ -434,7 +438,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
                 foreach (string reserved in ReservedMembersOf(message))
                 {
                     // Member names can contain '=', e.g. generic type names with assembly versions, so split on the last one.
-                    int index = reserved.LastIndexOf('=');
+                    int index = reserved.LastIndexOf(Constants.ReservedMemberSeparator);
                     if (index > 0 && int.TryParse(reserved.Substring(index + 1), out int number))
                         numbers[reserved.Substring(0, index)] = number;
                 }

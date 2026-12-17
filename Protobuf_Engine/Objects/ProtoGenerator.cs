@@ -61,6 +61,9 @@ namespace BH.Engine.Adapters.Protobuf.Objects
         /**** Private Fields                            ****/
         /***************************************************/
 
+        private const string FragmentInterfaceName = "BH.oM.Base.IFragment";
+        private const string GeometryInterfaceName = "BH.oM.Geometry.IGeometry";
+
         private readonly List<Assembly> m_Assemblies;
         private readonly ProtoConfig m_Config;
         private Dictionary<string, Dictionary<string, int>> m_Registry;
@@ -108,7 +111,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
                     m_Registry[kvp.Key] = new Dictionary<string, int>(kvp.Value);
 
             m_AllTypes = assemblies.SelectMany(SafeTypes)
-                .Where(t => ProtoTypes.IsOmType(t) && !t.ContainsGenericParameters && !IsExcluded(t))
+                .Where(t => BH.Engine.Base.Query.IsOmNamespace(t.Namespace) && !t.ContainsGenericParameters && !IsExcluded(t))
                 .ToList();
 
             FindClashingNames();
@@ -168,13 +171,13 @@ namespace BH.Engine.Adapters.Protobuf.Objects
                 m_Current = FileOf(type);
                 m_CurrentUnitPackage = PackageKey(type);
                 m_Current.Assemblies.Add(type.Assembly.GetName().Name);
-                if (ProtoTypes.IsUnion(type))
+                if (Query.IsUnion(type))
                     m_UnionUnits.Add(UnitKey(type));
                 try
                 {
                     if (type.IsEnum)
                         m_Current.Definitions[type.FullName] = EnumDefinition(type);
-                    else if (ProtoTypes.IsUnion(type))
+                    else if (Query.IsUnion(type))
                         m_Current.Definitions[type.FullName] = UnionDefinition(type);
                     else
                         m_Current.Definitions[type.FullName] = MessageDefinition(type);
@@ -618,7 +621,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
                 if (comment != null)
                     sb.AppendLine($"  // {comment}");
                 sb.AppendLine($"  reserved {member.Value};");
-                sb.AppendLine($"  option {MessageOption("reserved_member")} = {Quote(member.Key + "=" + member.Value)};");
+                sb.AppendLine($"  option {MessageOption("reserved_member")} = {Quote(member.Key + Constants.ReservedMemberSeparator + member.Value)};");
             }
         }
 
@@ -644,9 +647,10 @@ namespace BH.Engine.Adapters.Protobuf.Objects
 
         /***************************************************/
 
-        private string WellKnown(string typeName, string file)
+        // A google.protobuf type, e.g. google.protobuf.Timestamp, imported from its file, e.g. google/protobuf/timestamp.proto.
+        private string WellKnown(string typeName)
         {
-            m_Current.Imports.Add(file);
+            m_Current.Imports.Add(typeName.Replace('.', '/').ToLowerInvariant() + ".proto");
             return typeName;
         }
 
@@ -729,7 +733,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
         // same module still get a typed slot, as the namespace files are merged where that would create circular imports.
         private bool IsCrossModuleUnion(Type type)
         {
-            return ProtoTypes.IsUnion(type) && Subtypes(type).Any(s => ModuleKey(s) != ModuleKey(type));
+            return Query.IsUnion(type) && Subtypes(type).Any(s => ModuleKey(s) != ModuleKey(type));
         }
 
         /***************************************************/
@@ -738,7 +742,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
         private bool IsAnyUnion(Type type)
         {
             string home = ModuleKey(type);
-            return ProtoTypes.IsUnion(type) && !Subtypes(type).Any(s => ModuleKey(s) == home);
+            return Query.IsUnion(type) && !Subtypes(type).Any(s => ModuleKey(s) == home);
         }
 
         /***************************************************/
@@ -780,7 +784,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
         // Interfaces always exchanged as google.protobuf.Any, e.g. IFragment.
         private bool IsOpenUnion(Type type)
         {
-            return ProtoTypes.IsUnion(type) && m_Config.OpenUnionTypes != null && m_Config.OpenUnionTypes.Contains(type.FullName);
+            return Query.IsUnion(type) && m_Config.OpenUnionTypes != null && m_Config.OpenUnionTypes.Contains(type.FullName);
         }
 
         /***************************************************/
@@ -788,7 +792,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
         // Interfaces always exchanged as the union of their own file, without an 'other' slot, e.g. IGeometry.
         private bool IsClosedUnion(Type type)
         {
-            return ProtoTypes.IsUnion(type) && m_Config.ClosedUnionTypes != null && m_Config.ClosedUnionTypes.Contains(type.FullName);
+            return Query.IsUnion(type) && m_Config.ClosedUnionTypes != null && m_Config.ClosedUnionTypes.Contains(type.FullName);
         }
 
         /***************************************************/
@@ -940,16 +944,16 @@ namespace BH.Engine.Adapters.Protobuf.Objects
 
             HashSet<string> current = new HashSet<string>();
             m_CurrentOwner = type;
-            int firstNumber = ProtoTypes.FirstPropertyNumber(type);
-            if (firstNumber == 10 && type.GetInterfaces().Any(i => i.FullName == ProtoTypes.GeometryInterfaceName))
+            int firstNumber = Query.FirstPropertyNumber(type);
+            if (firstNumber == 10 && type.GetInterfaces().Any(i => i.FullName == GeometryInterfaceName))
                 BH.Engine.Base.Compute.RecordWarning($"{type.FullName} implements both IGeometry and IBHoMObject. Geometry types are expected never to be BHoMObjects; its properties are numbered from 10.");
 
-            foreach (PropertyInfo property in ProtoTypes.Properties(type))
+            foreach (PropertyInfo property in Query.ProtoProperties(type))
             {
                 if (!current.Add(property.Name))
                     continue; // A property hidden with 'new' in a subclass: only the first is exchanged.
 
-                int baseIndex = ProtoTypes.BaseIndex(property.Name);
+                int baseIndex = Query.BasePropertyIndex(property.Name);
                 int number = FieldNumber(type, property.Name, baseIndex >= 0 ? baseIndex + 1 : firstNumber);
                 m_CurrentProperty = property;
 
@@ -966,7 +970,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
                         : typeof(Exception).IsAssignableFrom(skip.UnionType) ? $"{skip.UnionType.Name} is a C# exception type"
                         : IsExcluded(skip.UnionType) ? $"{skip.UnionType.Name} is excluded in ProtoConfig"
                         : typeof(Delegate).IsAssignableFrom(skip.UnionType) ? $"{CSharpName(skip.UnionType)} is a C# delegate"
-                        : !ProtoTypes.IsOmType(skip.UnionType) ? $"{skip.UnionType.FullName} has no protobuf equivalent"
+                        : !BH.Engine.Base.Query.IsOmNamespace(skip.UnionType.Namespace) ? $"{skip.UnionType.FullName} has no protobuf equivalent"
                         : $"{skip.UnionType.Name} is implemented in other files";
                     Reserve(sb, new[] { new KeyValuePair<string, int>(property.Name, number) }, $"{property.Name} is not exchanged: {reason}.");
                     continue;
@@ -998,7 +1002,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
             sb.AppendLine($"// C# {(type.IsInterface ? "interface" : "abstract class")}: {type.FullName}");
             sb.AppendLine($"message {Name(type)} {{");
             sb.AppendLine($"  option {MessageOption("csharp_type")} = {Quote(type.FullName)};");
-            sb.AppendLine("  oneof value {");
+            sb.AppendLine($"  oneof {Constants.UnionOneofName} {{");
 
             HashSet<string> slots = new HashSet<string>();
             foreach (Type subtype in subtypes)
@@ -1024,7 +1028,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
                 else
                 {
                     sb.AppendLine($"    // Implementations defined in other assemblies ({external.Count}, in packages {string.Join(", ", packages)})");
-                    sb.AppendLine($"    {WellKnown("google.protobuf.Any", "google/protobuf/any.proto")} other = {ProtoTypes.OtherFieldNumber};");
+                    sb.AppendLine($"    {WellKnown(Constants.AnyMessageName)} other = {Constants.OtherFieldNumber};");
                 }
             }
 
@@ -1073,7 +1077,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
             sb.AppendLine("// Defined in this package because all implementations live in its assembly and the assemblies it depends on, which the interface's own package cannot import.");
             sb.AppendLine($"message {name} {{");
             sb.AppendLine($"  option {MessageOption("csharp_type")} = {Quote(union.FullName)};");
-            sb.AppendLine("  oneof value {");
+            sb.AppendLine($"  oneof {Constants.UnionOneofName} {{");
 
             HashSet<string> slots = new HashSet<string>();
             foreach (Type subtype in Subtypes(union))
@@ -1137,30 +1141,30 @@ namespace BH.Engine.Adapters.Protobuf.Objects
             if (type == typeof(string))
                 return "optional string"; // Explicit presence, so a null string is not read back as empty.
 
-            if (type.FullName == ProtoTypes.FragmentSetName)
+            if (type.FullName == Constants.FragmentSetName)
             {
-                string element = ElementType(type.Assembly.GetType(ProtoTypes.FragmentInterfaceName), ref note);
+                string element = ElementType(type.Assembly.GetType(FragmentInterfaceName), ref note);
                 note = "FragmentSet" + (note != null ? "; " + note : "");
                 return "repeated " + element;
             }
 
-            if (ProtoTypes.IsDictionary(type, out Type keyType, out Type valueType))
+            if (Query.IsDictionary(type, out Type keyType, out Type valueType))
             {
                 if (valueType == typeof(object))
                     note = "values are BHoM messages, google.protobuf wrappers, or google.protobuf.Struct/ListValue";
 
-                if (ProtoTypes.IsMapKey(keyType) && !ProtoTypes.IsCollection(valueType, out _))
+                if (Query.IsMapKey(keyType) && !Query.IsCollection(valueType, out _))
                     return $"map<{ElementType(keyType, ref note)}, {ElementType(valueType, ref note)}>";
 
                 return "repeated " + Wrapper(keyType, valueType);
             }
 
-            if (ProtoTypes.IsCollection(type, out Type itemType))
+            if (Query.IsCollection(type, out Type itemType))
             {
                 if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(HashSet<>))
                     note = "unique values";
 
-                if (ProtoTypes.IsCollection(itemType, out Type innerType))
+                if (Query.IsCollection(itemType, out Type innerType))
                     return "repeated " + Wrapper(innerType, null);
 
                 return "repeated " + ElementType(itemType, ref note);
@@ -1175,42 +1179,42 @@ namespace BH.Engine.Adapters.Protobuf.Objects
         {
             type = Nullable.GetUnderlyingType(type) ?? type;
 
-            if (type == typeof(bool)) return "bool";
-            if (type == typeof(double) || type == typeof(decimal)) return "double";
-            if (type == typeof(float)) return "float";
-            if (type == typeof(int) || type == typeof(short) || type == typeof(byte) || type == typeof(sbyte)) return "int32";
-            if (type == typeof(long)) return "int64";
-            if (type == typeof(uint) || type == typeof(ushort)) return "uint32";
-            if (type == typeof(ulong)) return "uint64";
-            if (type == typeof(string) || type == typeof(char) || type == typeof(Guid)) return "string";
-            if (type == typeof(DateTime) || type == typeof(DateTimeOffset)) return WellKnown("google.protobuf.Timestamp", "google/protobuf/timestamp.proto");
-            if (type == typeof(TimeSpan)) return WellKnown("google.protobuf.Duration", "google/protobuf/duration.proto");
-            if (type.FullName == "System.Drawing.Color") { note = "ARGB"; return "fixed32"; }
-            if (type == typeof(Type)) { note = "C# type full name"; return "string"; }
-            if (ProtoTypes.IsAnyValue(type))
+            // Enums of other libraries are also scalars, but can be excluded in the config, so they are checked after the exclusions.
+            string scalar = type.IsEnum ? null : type.ProtoScalarType();
+            if (scalar != null)
+            {
+                if (type == typeof(System.Drawing.Color))
+                    note = "ARGB";
+                else if (type == typeof(Type))
+                    note = "C# type full name";
+
+                return scalar.StartsWith("google.protobuf.") ? WellKnown(scalar) : scalar;
+            }
+
+            if (Query.IsAnyValue(type))
             {
                 if (type != typeof(object))
                     note = $"any {type.Name}: a message, or a google.protobuf wrapper for single values";
-                return WellKnown("google.protobuf.Any", "google/protobuf/any.proto");
+                return WellKnown(Constants.AnyMessageName);
             }
-            if (ProtoTypes.IsTuple(type)) return Tuple(type);
+            if (Query.IsTuple(type)) return Tuple(type);
 
             // Attributes, exceptions, and the types and namespaces excluded in the config.
             if (IsExcluded(type))
                 throw new SkipPropertyException(type);
 
-            if (type.IsEnum && !ProtoTypes.IsOmType(type))
+            if (type.IsEnum && !type.IsProtoEnum())
             {
                 note = $"{type.FullName} value name";
-                return "string";
+                return type.ProtoScalarType();
             }
 
-            if (ProtoTypes.IsOmType(type))
+            if (BH.Engine.Base.Query.IsOmNamespace(type.Namespace))
             {
                 if (type.ContainsGenericParameters)
                 {
                     note = "open generic type";
-                    return WellKnown("google.protobuf.Any", "google/protobuf/any.proto");
+                    return WellKnown(Constants.AnyMessageName);
                 }
 
                 if (IsOpenUnion(type))
@@ -1219,7 +1223,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
                     foreach (Type subtype in Subtypes(type))
                         Enqueue(subtype);
                     m_CurrentAnyOf = type.FullName;
-                    return WellKnown("google.protobuf.Any", "google/protobuf/any.proto");
+                    return WellKnown(Constants.AnyMessageName);
                 }
 
                 if (IsClosedUnion(type))
@@ -1230,12 +1234,12 @@ namespace BH.Engine.Adapters.Protobuf.Objects
                     return Reference(type);
                 }
 
-                if (ProtoTypes.IsUnion(type) && Subtypes(type).Count == 0)
+                if (Query.IsUnion(type) && Subtypes(type).Count == 0)
                 {
                     Resolve(type, UnionResolution.Any);
                     note = "no implementations in scope";
                     m_CurrentAnyOf = type.FullName;
-                    return WellKnown("google.protobuf.Any", "google/protobuf/any.proto");
+                    return WellKnown(Constants.AnyMessageName);
                 }
 
                 if (IsCrossModuleUnion(type))
@@ -1258,7 +1262,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
                         foreach (Type subtype in Subtypes(type))
                             Enqueue(subtype);
                         m_CurrentAnyOf = type.FullName;
-                        return WellKnown("google.protobuf.Any", "google/protobuf/any.proto");
+                        return WellKnown(Constants.AnyMessageName);
                     }
 
                     Resolve(type, UnionResolution.TypedWithOther);
@@ -1284,17 +1288,17 @@ namespace BH.Engine.Adapters.Protobuf.Objects
                 {
                     string inner = ElementType(first, ref note);
                     string name = "ListOf" + WrapperPart(inner);
-                    return (name, $"message {name} {{\n  repeated {inner} items = 1;\n}}\n");
+                    return (name, $"message {name} {{\n  repeated {inner} items = {Constants.ItemsFieldNumber};\n}}\n");
                 }
                 else
                 {
                     string key = ElementType(first, ref note);
                     // A collection value is repeated, and a collection of collections, e.g. double[,], a list of ListOf<item> rows.
-                    string value = !ProtoTypes.IsCollection(second, out Type item) ? ElementType(second, ref note)
-                        : ProtoTypes.IsCollection(item, out Type inner) ? "repeated " + Wrapper(inner, null)
+                    string value = !Query.IsCollection(second, out Type item) ? ElementType(second, ref note)
+                        : Query.IsCollection(item, out Type inner) ? "repeated " + Wrapper(inner, null)
                         : "repeated " + ElementType(item, ref note);
                     string name = $"{WrapperPart(key)}To{WrapperPart(value)}Entry";
-                    return (name, $"message {name} {{\n  {key} key = 1;\n  {value} value = 2;\n}}\n");
+                    return (name, $"message {name} {{\n  {key} key = {Constants.KeyFieldNumber};\n  {value} value = {Constants.ValueFieldNumber};\n}}\n");
                 }
             });
         }
@@ -1312,7 +1316,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
                 for (int i = 0; i < arguments.Length; i++)
                 {
                     string fieldType = FieldType(arguments[i], out _);
-                    fields.Add($"  {fieldType} item{i + 1} = {i + 1};");
+                    fields.Add($"  {fieldType} item{i + 1} = {Constants.FirstTupleItemNumber + i};");
                     parts.Add(WrapperPart(fieldType));
                 }
 

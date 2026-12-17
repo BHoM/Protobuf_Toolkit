@@ -44,7 +44,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
         public void Initialise()
         {
             Type type = typeof(T);
-            Dictionary<string, PropertyInfo> properties = ProtoTypes.PropertiesByName(type);
+            Dictionary<string, PropertyInfo> properties = Query.ProtoPropertiesByName(type);
             List<(FieldDescriptor Field, PropertyInfo Property)> fields = m_Schema.PropertyFields(m_Message)
                 .Where(kvp => properties.ContainsKey(kvp.Key))
                 .Select(kvp => (kvp.Value, properties[kvp.Key]))

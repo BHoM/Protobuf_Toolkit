@@ -24,11 +24,13 @@ using System;
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Drawing;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
 using BH.oM.Base;
 using Google.Protobuf;
+using BH.oM.Adapters.Protobuf;
 using Google.Protobuf.Reflection;
 
 namespace BH.Engine.Adapters.Protobuf.Objects
@@ -245,7 +247,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
 
         private static bool IsRepeated(Type type)
         {
-            return type.FullName == ProtoTypes.FragmentSetName || ProtoTypes.IsDictionary(type, out _, out _) || ProtoTypes.IsCollection(type, out _);
+            return type.FullName == Constants.FragmentSetName || Query.IsDictionary(type, out _, out _) || Query.IsCollection(type, out _);
         }
 
         /***************************************************/
@@ -253,10 +255,10 @@ namespace BH.Engine.Adapters.Protobuf.Objects
         // The items collected for a repeated property: entries for dictionaries, items for collections.
         private static Type ItemType(Type type)
         {
-            if (ProtoTypes.IsDictionary(type, out Type keyType, out Type valueType))
+            if (Query.IsDictionary(type, out Type keyType, out Type valueType))
                 return typeof(KeyValuePair<,>).MakeGenericType(keyType, valueType);
 
-            ProtoTypes.IsCollection(type, out Type itemType);
+            Query.IsCollection(type, out Type itemType);
             return itemType;
         }
 
@@ -265,10 +267,10 @@ namespace BH.Engine.Adapters.Protobuf.Objects
         // Reads the occurrences of a repeated field into a list.
         private static object CreateItemReader(Type type, FieldDescriptor field, ProtoSchema schema)
         {
-            if (type.FullName != ProtoTypes.FragmentSetName && ProtoTypes.IsDictionary(type, out Type keyType, out Type valueType))
+            if (type.FullName != Constants.FragmentSetName && Query.IsDictionary(type, out Type keyType, out Type valueType))
             {
-                FieldDescriptor keyField = field.MessageType.FindFieldByNumber(1);
-                FieldDescriptor valueField = field.MessageType.FindFieldByNumber(2);
+                FieldDescriptor keyField = field.MessageType.FindFieldByNumber(Constants.KeyFieldNumber);
+                FieldDescriptor valueField = field.MessageType.FindFieldByNumber(Constants.ValueFieldNumber);
                 object keyReader = CreateValueReader(keyType, keyField, schema);
                 object keyDefault = ProtocolDefault(keyType, out object key) ? key : null;
 
@@ -283,17 +285,17 @@ namespace BH.Engine.Adapters.Protobuf.Objects
                 return New(typeof(MapEntryReader<,>).MakeGenericType(keyType, valueType), keyReader, keyDefault, CreateValueReader(valueType, valueField, schema), valueDefault);
             }
 
-            ProtoTypes.IsCollection(type, out Type itemType);
-            if (type.FullName != ProtoTypes.FragmentSetName && ProtoTypes.IsCollection(itemType, out _))
+            Query.IsCollection(type, out Type itemType);
+            if (type.FullName != Constants.FragmentSetName && Query.IsCollection(itemType, out _))
             {
                 // Nested collection, wrapped in a message { repeated items = 1; }.
                 Type innerItemType = ItemType(itemType);
-                FieldDescriptor innerField = field.MessageType.FindFieldByNumber(1);
+                FieldDescriptor innerField = field.MessageType.FindFieldByNumber(Constants.ItemsFieldNumber);
                 return New(typeof(NestedItemReader<,>).MakeGenericType(itemType, innerItemType), CreateItemReader(itemType, innerField, schema), CreateBuilder(itemType, innerItemType));
             }
 
             // FragmentSet: each fragment a google.protobuf.Any (or a union) read as an IFragment, as any other item.
-            return New(typeof(SimpleItemReader<>).MakeGenericType(itemType), CreateValueReader(itemType, field, schema), ProtoTypes.IsPackable(itemType));
+            return New(typeof(SimpleItemReader<>).MakeGenericType(itemType), CreateValueReader(itemType, field, schema), Query.IsPackable(itemType));
         }
 
         /***************************************************/
@@ -305,14 +307,14 @@ namespace BH.Engine.Adapters.Protobuf.Objects
             if (nullable != null)
                 return New(typeof(NullableReader<>).MakeGenericType(nullable), CreateValueReader(nullable, field, schema));
 
-            if (ProtoTypes.IsAnyValue(type))
+            if (Query.IsAnyValue(type))
                 return New(typeof(AnyReader<>).MakeGenericType(type), schema);
 
             object scalar = ScalarReader(type);
             if (scalar != null)
                 return scalar;
 
-            if (ProtoTypes.IsTuple(type))
+            if (Query.IsTuple(type))
                 return CreateTupleReader(type, field.MessageType, schema);
 
             if (field == null || field.FieldType != FieldType.Message)
@@ -329,11 +331,14 @@ namespace BH.Engine.Adapters.Protobuf.Objects
 
         /***************************************************/
 
+        // Values with a fixed encoding that does not depend on the schema. Null for messages.
+        // Each type is read as the protobuf type the generator declares its fields with (Query.ProtoScalarType), checked by the tests.
         private static object ScalarReader(Type type)
         {
             if (type == typeof(string)) return new ScalarReader<string>(i => i.ReadString());
             if (type == typeof(Guid)) return new ScalarReader<Guid>(i => Guid.TryParse(i.ReadString(), out Guid guid) ? guid : Guid.Empty);
             if (type == typeof(char)) return new ScalarReader<char>(i => { string text = i.ReadString(); return text.Length > 0 ? text[0] : default(char); });
+            if (type == typeof(Type)) return new ScalarReader<Type>(i => { string name = i.ReadString(); return name.Length > 0 ? BH.Engine.Base.Create.Type(name, true, true) : null; });
             if (type == typeof(double)) return new ScalarReader<double>(i => i.ReadDouble());
             if (type == typeof(decimal)) return new ScalarReader<decimal>(i => (decimal)i.ReadDouble());
             if (type == typeof(float)) return new ScalarReader<float>(i => i.ReadFloat());
@@ -349,27 +354,21 @@ namespace BH.Engine.Adapters.Protobuf.Objects
             if (type == typeof(DateTime)) return new ScalarReader<DateTime>(i => m_Epoch.AddTicks(ReadSecondsAndNanos(i)));
             if (type == typeof(DateTimeOffset)) return new ScalarReader<DateTimeOffset>(i => new DateTimeOffset(m_Epoch.AddTicks(ReadSecondsAndNanos(i))));
             if (type == typeof(TimeSpan)) return new ScalarReader<TimeSpan>(i => new TimeSpan(ReadSecondsAndNanos(i)));
-            if (type == typeof(Type)) return new ScalarReader<Type>(i => ProtoTypes.ResolveType(i.ReadString()));
-
-            if (type.FullName == "System.Drawing.Color")
-            {
-                ParameterExpression input = Expression.Parameter(typeof(ProtoReader));
-                Expression argb = Expression.Convert(Expression.Call(input, typeof(ProtoReader).GetMethod(nameof(ProtoReader.ReadFixed32))), typeof(int));
-                Expression colour = Expression.Call(type.GetMethod("FromArgb", new[] { typeof(int) }), argb);
-                Delegate read = Expression.Lambda(typeof(Func<,>).MakeGenericType(typeof(ProtoReader), type), colour, input).Compile();
-                return New(typeof(ScalarReader<>).MakeGenericType(type), read);
-            }
-
-            if (type.IsEnum && ProtoTypes.IsOmType(type))
-            {
-                ParameterExpression input = Expression.Parameter(typeof(ProtoReader));
-                Expression number = Expression.Call(input, typeof(ProtoReader).GetMethod(nameof(ProtoReader.ReadEnum)));
-                Delegate read = Expression.Lambda(typeof(Func<,>).MakeGenericType(typeof(ProtoReader), type), Expression.Convert(number, type), input).Compile();
-                return New(typeof(ScalarReader<>).MakeGenericType(type), read);
-            }
+            if (type == typeof(Color)) return new ScalarReader<Color>(i => Color.FromArgb((int)i.ReadFixed32()));
 
             if (type.IsEnum)
+            {
+                if (type.IsProtoEnum())
+                {
+                    ParameterExpression input = Expression.Parameter(typeof(ProtoReader));
+                    Expression number = Expression.Call(input, typeof(ProtoReader).GetMethod(nameof(ProtoReader.ReadEnum)));
+                    Delegate read = Expression.Lambda(typeof(Func<,>).MakeGenericType(typeof(ProtoReader), type), Expression.Convert(number, type), input).Compile();
+                    return New(typeof(ScalarReader<>).MakeGenericType(type), read);
+                }
+
+                // Enums of other libraries: read from their value name.
                 return New(typeof(EnumNameReader<>).MakeGenericType(type));
+            }
 
             return null;
         }
@@ -381,13 +380,13 @@ namespace BH.Engine.Adapters.Protobuf.Objects
         // Builds a collection of a declared type from the items read.
         private static object CreateBuilder(Type type, Type itemType)
         {
-            if (type.FullName == ProtoTypes.FragmentSetName)
+            if (type.FullName == Constants.FragmentSetName)
                 return (Func<List<IFragment>, FragmentSet>)Fragments;
 
-            if (ProtoTypes.IsDictionary(type, out Type keyType, out Type valueType))
+            if (Query.IsDictionary(type, out Type keyType, out Type valueType))
                 return Generic(nameof(DictionaryBuilder), type, keyType, valueType);
 
-            if (ProtoTypes.IsTwoDimensionalArray(type))
+            if (Query.IsTwoDimensionalArray(type))
                 return Generic(nameof(MatrixBuilder), type.GetElementType());
 
             return Generic(nameof(CollectionBuilder), type, itemType);
@@ -608,7 +607,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
             for (int i = 0; i < itemTypes.Length; i++)
             {
                 Type itemType = itemTypes[i];
-                FieldDescriptor field = message.FindFieldByNumber(i + 1);
+                FieldDescriptor field = message.FindFieldByNumber(Constants.FirstTupleItemNumber + i);
                 if (IsRepeated(itemType))
                 {
                     Type innerItemType = ItemType(itemType);

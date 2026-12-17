@@ -54,7 +54,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
         // One writer per property with a field, in field number order.
         public void Initialise()
         {
-            Dictionary<string, PropertyInfo> properties = ProtoTypes.PropertiesByName(typeof(T));
+            Dictionary<string, PropertyInfo> properties = Query.ProtoPropertiesByName(typeof(T));
             List<IFieldWriter<T>> fields = new List<IFieldWriter<T>>();
             foreach (KeyValuePair<string, FieldDescriptor> kvp in m_Schema.PropertyFields(Message))
             {

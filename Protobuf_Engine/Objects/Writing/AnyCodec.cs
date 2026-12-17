@@ -25,6 +25,7 @@ using System.Collections.Concurrent;
 using System.ComponentModel;
 using BH.oM.Base;
 using Google.Protobuf;
+using BH.oM.Adapters.Protobuf;
 using Google.Protobuf.Reflection;
 
 namespace BH.Engine.Adapters.Protobuf.Objects
@@ -141,7 +142,7 @@ namespace BH.Engine.Adapters.Protobuf.Objects
                 {
                     Type = t,
                     Plan = WritePlans.Get(owner, t, message),
-                    Url = ProtoTypes.TypeUrlPrefix + message.FullName
+                    Url = Constants.TypeUrlPrefix + message.FullName
                 };
             });
 
